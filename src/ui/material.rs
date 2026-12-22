@@ -128,6 +128,13 @@ impl Material {
                 window.remove_css_class(name);
             }
         }
+        let (active_scheme, inactive_scheme) = if style.dark {
+            ("lg-dark", "lg-light")
+        } else {
+            ("lg-light", "lg-dark")
+        };
+        window.remove_css_class(inactive_scheme);
+        window.add_css_class(active_scheme);
         if style.high_contrast {
             window.add_css_class("lg-accessible");
         } else {
@@ -170,14 +177,20 @@ pub(super) fn refresh_theme() {
 }
 
 fn text_surface(surface: gdk::RGBA, dark: bool) -> gdk::RGBA {
-    let [r, g, b] = [surface.red(), surface.green(), surface.blue()].map(|c| {
-        // Reserve an opacity/contrast budget for the blurred sample and sheen.
-        if dark {
-            c.clamp(0.0, 0.20)
-        } else {
-            c.clamp(0.86, 1.0)
-        }
-    });
+    let channels = [surface.red(), surface.green(), surface.blue()];
+    // Scale toward black or white as a unit. Clipping each channel
+    // independently made saturated palettes converge on the same gray tint.
+    let [r, g, b] = if dark {
+        let scale = 0.20 / channels.into_iter().fold(0.20, f32::max);
+        channels.map(|channel| channel * scale)
+    } else {
+        let scale = 0.14
+            / channels
+                .map(|channel| 1.0 - channel)
+                .into_iter()
+                .fold(0.14, f32::max);
+        channels.map(|channel| 1.0 - (1.0 - channel) * scale)
+    };
     gdk::RGBA::new(r, g, b, 1.0)
 }
 

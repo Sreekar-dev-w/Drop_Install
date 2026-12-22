@@ -49,7 +49,7 @@ fn populate(toolbar: &adw::ToolbarView, core: &Rc<UiCore>) {
         data_group(core, toolbar),
         about_group(core),
     ] {
-        group.add_css_class("lg-readable");
+        group.add_css_class("lg-tahoe-group");
         page.add(&group);
     }
 

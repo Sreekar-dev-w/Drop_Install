@@ -10,7 +10,7 @@ use gtk::{gdk, glib, graphene, gsk};
 const CORNER_RADIUS: f32 = 18.0;
 const BLUR_RADIUS: f32 = 14.0;
 const DEFAULT_ALPHA: f32 = 0.88;
-pub(super) const MIN_ALPHA: f32 = 0.84;
+pub(super) const MIN_ALPHA: f32 = 0.81;
 pub(super) const SAMPLE_OPACITY: f64 = 0.84;
 
 /// Effective style, resolved by the owner whenever theme or motion policy changes.
@@ -132,6 +132,9 @@ mod imp {
                 let style = self.style.get();
                 let base = with_alpha(style.surface, 1.0);
 
+                if !style.high_contrast {
+                    snapshot_depth(snapshot, &outline, style.dark);
+                }
                 snapshot.push_rounded_clip(&outline);
                 snapshot.append_color(&base, &bounds);
                 if style.samples_backdrop() && widget.snapshot_backdrop(snapshot, &bounds) {
@@ -145,7 +148,7 @@ mod imp {
                 if style.high_contrast {
                     snapshot.append_border(&outline, &[1.0; 4], &[widget.color(); 4]);
                 } else {
-                    snapshot_rim(snapshot, &bounds, &outline);
+                    snapshot_rim(snapshot, &bounds, &outline, style.dark);
                     snapshot_prism(snapshot, &bounds, radius);
                 }
             }
@@ -287,6 +290,12 @@ impl Glass {
         );
         snapshot.push_clip(&sample_bounds);
         snapshot.save();
+        // A small center-anchored magnification makes the sample bend at
+        // the rim. The clip and blur keep this local to the floating pill.
+        let center = graphene::Point::new(bounds.width() * 0.5, bounds.height() * 0.5);
+        snapshot.translate(&center);
+        snapshot.scale(1.035, 1.035);
+        snapshot.translate(&graphene::Point::new(-center.x(), -center.y()));
         snapshot.translate(&offset);
         if scale_x != 1.0 || scale_y != 1.0 {
             snapshot.scale(scale_x, scale_y);
@@ -346,10 +355,12 @@ fn snapshot_finish(
     pointer: Option<(f32, f32)>,
 ) {
     let (width, height) = (bounds.width(), bounds.height());
-    let (top, shade) = if style.dark {
-        (0.033, 0.095)
+    let (top, shoulder, shade) = if style.dark {
+        // MacTahoe's header-button ramp uses white at 3% and 2%;
+        // finish the expanded card below it with a local lower bevel.
+        (0.03, 0.02, 0.095)
     } else {
-        (0.30, 0.035)
+        (0.30, 0.07, 0.035)
     };
     snapshot.append_linear_gradient(
         bounds,
@@ -357,6 +368,7 @@ fn snapshot_finish(
         &graphene::Point::new(0.0, height),
         &[
             stop(0.0, gdk::RGBA::WHITE, top),
+            stop(0.18, gdk::RGBA::WHITE, shoulder),
             stop(0.54, gdk::RGBA::WHITE, 0.0),
             stop(0.72, gdk::RGBA::BLACK, 0.0),
             stop(1.0, gdk::RGBA::BLACK, shade),
@@ -397,23 +409,63 @@ fn snapshot_finish(
     }
 }
 
-fn snapshot_rim(snapshot: &gtk::Snapshot, bounds: &graphene::Rect, outline: &gsk::RoundedRect) {
+fn snapshot_depth(snapshot: &gtk::Snapshot, outline: &gsk::RoundedRect, dark: bool) {
+    // The short 0 3px 8px / 15% black contact shadow follows MacTahoe's
+    // GTK4 header-normal recipe. A broader falloff separates stacked cards.
+    snapshot.append_outset_shadow(
+        outline,
+        &with_alpha(gdk::RGBA::BLACK, if dark { 0.24 } else { 0.075 }),
+        0.0,
+        7.0,
+        0.0,
+        18.0,
+    );
+    snapshot.append_outset_shadow(
+        outline,
+        &with_alpha(gdk::RGBA::BLACK, 0.15),
+        0.0,
+        3.0,
+        0.0,
+        8.0,
+    );
+}
+
+fn snapshot_rim(
+    snapshot: &gtk::Snapshot,
+    bounds: &graphene::Rect,
+    outline: &gsk::RoundedRect,
+    dark: bool,
+) {
     let diagonal = (bounds.width() + bounds.height()) * 0.5;
+    let (bright, mid, low, tail) = if dark {
+        (0.24, 0.16, 0.05, 0.13)
+    } else {
+        (0.55, 0.34, 0.12, 0.22)
+    };
     snapshot.push_mask(gsk::MaskMode::Alpha);
-    snapshot.append_border(outline, &[1.2; 4], &[gdk::RGBA::WHITE; 4]);
+    snapshot.append_border(outline, &[1.5; 4], &[gdk::RGBA::WHITE; 4]);
     snapshot.pop(); // alpha mask
     snapshot.append_linear_gradient(
         bounds,
         &graphene::Point::zero(),
         &graphene::Point::new(diagonal, diagonal),
         &[
-            stop(0.0, gdk::RGBA::WHITE, 0.68),
-            stop(0.4, gdk::RGBA::WHITE, 0.28),
-            stop(0.64, gdk::RGBA::WHITE, 0.12),
-            stop(1.0, gdk::RGBA::WHITE, 0.22),
+            stop(0.0, gdk::RGBA::WHITE, bright),
+            stop(0.32, gdk::RGBA::WHITE, mid),
+            stop(0.68, gdk::RGBA::WHITE, low),
+            stop(1.0, gdk::RGBA::WHITE, tail),
         ],
     );
     snapshot.pop(); // masked gradient
+    // Inner edge lighting is under the child, never over its glyphs.
+    snapshot.append_inset_shadow(
+        outline,
+        &with_alpha(gdk::RGBA::WHITE, if dark { 0.08 } else { 0.22 }),
+        0.0,
+        1.0,
+        0.0,
+        1.0,
+    );
 }
 
 fn snapshot_prism(snapshot: &gtk::Snapshot, bounds: &graphene::Rect, radius: f32) {

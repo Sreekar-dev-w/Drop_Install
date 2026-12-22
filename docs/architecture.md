@@ -155,7 +155,16 @@ sheen movement. Libadwaita High Contrast and a desktop transparency hint
 (when the desktop exposes one in its settings schema) disable translucency
 and backdrop sampling. An alpha window does not request desktop blur: the
 in-app effect works independently of the Wayland compositor's wallpaper
-blur policy.
+blur policy. The floating material also magnifies the sampled content
+slightly before blurring it to suggest refraction.
+
+The surface recipes are adapted from [vinceliuice/MacTahoe-gtk-theme at
+`1e45e19`](https://github.com/vinceliuice/MacTahoe-gtk-theme/tree/1e45e19f510edb8cde18fa84d6cd5319f60b086b).
+The GTK4 drawing and libadwaita SCSS and the Light/Dark release CSS informed
+capsules, entry states, popovers, and layered shadows. DropInstall draws its
+own rims and ambient canvas, uses GTK's normal window actions and icons,
+and does not import a system theme, external artwork, or a GNOME Shell
+extension. See the [upstream MIT notice](licenses/mactahoe.MIT.txt).
 
 ### Second-instance handling
 

@@ -234,6 +234,7 @@ impl View {
         } in sections
         {
             let group = adw::PreferencesGroup::builder()
+                .css_classes(["lg-tahoe-rows"])
                 .title(title)
                 .description(description)
                 .build();
@@ -263,6 +264,7 @@ impl View {
 
     fn row(self: &Rc<Self>, app: InstalledRow) -> adw::ActionRow {
         let row = crate::ui::plain_row(&app.name, &app.detail);
+        row.add_css_class("lg-tahoe-row");
         row.set_activatable(false);
         row.set_selectable(false);
         for operation in app.actions {

@@ -1,5 +1,15 @@
-/* Scoped to DropInstall's application window. Opacity belongs to surfaces,
- * never to a parent widget (which would also dim text and focus outlines). */
+/* Adapted from vinceliuice/MacTahoe-gtk-theme at
+ * 1e45e19f510edb8cde18fa84d6cd5319f60b086b (MIT, notice below).
+ * Tokens: src/sass/_colors.scss, _colors-palette.scss, gtk/_colors-libadwaita.scss.
+ * GTK4 rules: src/sass/gtk/_common-4.0.scss, _drawing-4.0.scss and
+ * apps/_libadwaita.scss under gtk/. Cross-checked against the bundled
+ * MacTahoe-Light and MacTahoe-Dark gtk-4.0/gtk.css release stylesheets.
+ * DropInstall supplies the ambient gradients; this file does not draw or
+ * replace a GlassContainer's native blur or the GTK window control icons.
+ */
+
+/* Start with the active palette so Theme Gallery previews still carry through.
+ * These presets affect only the canvas fill, not child text or focus rings. */
 window.drop-liquid-glass.lg-clear {
   background-color: alpha(@window_bg_color, 0.58);
 }
@@ -11,8 +21,32 @@ window.drop-liquid-glass.lg-frosted {
 }
 window.drop-liquid-glass.lg-accessible {
   background-color: @window_bg_color;
+  background-image: none;
 }
 
+/* Tahoe's shipped #f5f5f5 / #333333 window tones and blue/purple/pink
+ * palette give the canvas some depth without using any wallpaper assets. */
+window.drop-liquid-glass.lg-light:not(.lg-accessible) {
+  background-image:
+    radial-gradient(ellipse farthest-side at 14% 8%, alpha(#ffffff, 0.38), transparent),
+    radial-gradient(ellipse farthest-side at 87% 5%, alpha(@accent_bg_color, 0.18), transparent),
+    radial-gradient(ellipse farthest-side at 3% 97%, alpha(#0088ff, 0.12), transparent),
+    radial-gradient(ellipse farthest-side at 97% 90%, alpha(#e55e9c, 0.11), transparent),
+    linear-gradient(150deg, alpha(#f5f5f5, 0.20), transparent);
+}
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) {
+  background-image:
+    radial-gradient(ellipse farthest-side at 10% 7%, alpha(@accent_bg_color, 0.27), transparent),
+    radial-gradient(ellipse farthest-side at 97% 13%, alpha(#9a57a3, 0.18), transparent),
+    radial-gradient(ellipse farthest-side at 11% 100%, alpha(#0088ff, 0.13), transparent),
+    radial-gradient(ellipse farthest-side at 96% 95%, alpha(#e55e9c, 0.10), transparent),
+    linear-gradient(150deg, alpha(#333333, 0.22), alpha(#000000, 0.23));
+}
+
+/* Don't paint over the shared canvas, or place a second opaque layer between
+ * the toolbar and the content its GlassContainer samples. */
+.drop-liquid-glass navigation-view,
+.drop-liquid-glass navigation-view-page,
 .drop-liquid-glass toolbarview,
 .drop-liquid-glass scrolledwindow,
 .drop-liquid-glass viewport,
@@ -23,20 +57,19 @@ window.drop-liquid-glass.lg-accessible {
   background-color: transparent;
   background-image: none;
 }
-
-/* Keep the actual header controls and their keyboard focus styles intact. */
 .drop-liquid-glass .lg-overlap-top headerbar,
-.drop-liquid-glass .lg-overlap-top headerbar:backdrop {
+window.drop-liquid-glass:not(.lg-accessible) toolbarview headerbar {
   background-color: transparent;
   background-image: none;
   box-shadow: none;
 }
 
-.drop-liquid-glass .lg-glass .dim-label:not(:disabled) {
+.drop-liquid-glass .lg-glass .dim-label:not(:disabled),
+.drop-liquid-glass .lg-glass windowtitle .title,
+.drop-liquid-glass .lg-glass .title:not(:disabled) {
   opacity: 1;
   color: @window_fg_color;
 }
-
 .drop-liquid-glass .lg-reading-panel {
   padding: 12px;
 }
@@ -46,8 +79,7 @@ window.drop-liquid-glass.lg-accessible {
   padding: 6px 10px;
 }
 
-/* A small opaque resting surface for text and widgets that are not coated
- * by GlassContainer, such as a log or the read-only source viewer. */
+/* Opaque resting surfaces for text not coated by GlassContainer. */
 .drop-liquid-glass .lg-readable {
   background-color: @window_bg_color;
   color: @window_fg_color;
@@ -58,17 +90,193 @@ window.drop-liquid-glass.lg-accessible {
 .drop-liquid-glass .lg-readable.dim-label:not(:disabled) {
   opacity: 1;
 }
-.lg-source textview, .lg-source textview text {
+.drop-liquid-glass .lg-source textview,
+.drop-liquid-glass .lg-source textview text {
   background-color: @view_bg_color;
   color: @view_fg_color;
   opacity: 1;
 }
 
-.drop-liquid-glass .lg-pill viewswitcher button {
-  border-radius: 16px;
+/* _common-4.0.scss: popover contents and arrow share a 96% menu fill.
+ * Keep Adwaita's named colors so this follows app palettes as well. */
+window.drop-liquid-glass:not(.lg-accessible) popover.background {
+  background-color: transparent;
+  background-image: none;
 }
-.drop-liquid-glass .lg-glass windowtitle .title,
-.drop-liquid-glass .lg-glass .title:not(:disabled) {
+window.drop-liquid-glass:not(.lg-accessible) popover > arrow,
+window.drop-liquid-glass:not(.lg-accessible) popover > contents {
+  color: @popover_fg_color;
+  background-color: alpha(@popover_bg_color, 0.96);
+  background-clip: padding-box;
+  border: 1px solid alpha(black, 0.20);
+  box-shadow: 0 3px 6px alpha(black, 0.15), 0 0 0 1px alpha(black, 0.03);
+}
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) popover > arrow,
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) popover > contents {
+  border-color: mix(@popover_bg_color, white, 0.08);
+  box-shadow: 0 3px 6px alpha(black, 0.15), 0 0 0 1px alpha(black, 0.75);
+}
+window.drop-liquid-glass:not(.lg-accessible) popover > contents {
+  padding: 6px;
+  border-radius: 12px;
+}
+
+/* Tahoe entries use a 6% ink fill, a 6px radius (pill for search) and a
+ * 2px inset focus highlight. Leave semantic and flat entries to Adwaita. */
+window.drop-liquid-glass:not(.lg-accessible) entry:not(.flat):not(.error):not(.warning):not(.success):not(.search-missing) {
+  background-color: alpha(currentColor, 0.06);
+  border-radius: 6px;
+  caret-color: currentColor;
+}
+window.drop-liquid-glass:not(.lg-accessible) entry.search:not(.flat):not(.error):not(.warning):not(.success):not(.search-missing) {
+  border-radius: 9999px;
+}
+window.drop-liquid-glass:not(.lg-accessible) entry:not(.flat):not(.error):not(.warning):not(.success):not(.search-missing):disabled {
+  background-color: alpha(currentColor, 0.02);
+}
+window.drop-liquid-glass:not(.lg-accessible) entry:not(.flat):not(.error):not(.warning):not(.success):not(.search-missing):focus-within {
+  box-shadow: inset 0 0 0 2px @accent_color;
+}
+
+/* _drawing-4.0.scss and apps/_libadwaita.scss: header and switcher pills,
+ * compact gutters, and increasing ink tints for hover/checked/pressed. */
+window.drop-liquid-glass:not(.lg-accessible) headerbar box.start > button.image-button,
+window.drop-liquid-glass:not(.lg-accessible) headerbar box.end > button.image-button,
+window.drop-liquid-glass:not(.lg-accessible) headerbar box.start > menubutton > button.image-button,
+window.drop-liquid-glass:not(.lg-accessible) headerbar box.end > menubutton > button.image-button {
+  border-radius: 9999px;
+  background-image: linear-gradient(to bottom, alpha(currentColor, 0.03), alpha(currentColor, 0.02));
+  box-shadow: inset 0 0 0 1px alpha(currentColor, 0.08);
+}
+window.drop-liquid-glass:not(.lg-accessible) .lg-pill viewswitcher {
+  border-spacing: 3px;
+  padding: 3px;
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+window.drop-liquid-glass:not(.lg-accessible) .lg-pill viewswitcher > button.toggle {
+  border-radius: 9999px;
+  border-color: transparent;
+  background-color: transparent;
+  background-image: none;
+}
+window.drop-liquid-glass:not(.lg-accessible) .lg-pill viewswitcher > button.toggle:hover:not(:disabled) {
+  background-color: alpha(currentColor, 0.08);
+}
+window.drop-liquid-glass:not(.lg-accessible) .lg-pill viewswitcher > button.toggle:checked:not(:disabled) {
+  background-color: alpha(currentColor, 0.12);
+  box-shadow: inset 0 0 0 1px alpha(currentColor, 0.12);
+}
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) .lg-pill viewswitcher > button.toggle:checked:not(:disabled) {
+  background-color: alpha(currentColor, 0.15);
+}
+window.drop-liquid-glass:not(.lg-accessible) .lg-pill viewswitcher > button.toggle:active:not(:disabled) {
+  background-color: alpha(currentColor, 0.24);
+}
+
+/* GTK still owns windowcontrols, their placement, and close/minimize/maximize
+ * (including its restore glyph). Color the small image well, not the button's
+ * whole hit target; don't copy Tahoe's PNG assets or hide the symbolic icons. */
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button.close > image,
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button.minimize > image,
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button.maximize > image {
+  -gtk-icon-size: 10px;
+  min-width: 10px;
+  min-height: 10px;
+  padding: 3px;
+  border-radius: 9999px;
+  color: #171717;
+  box-shadow: inset 0 0 0 1px alpha(black, 0.18), inset 0 1px alpha(white, 0.24);
+}
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button.close > image { background-color: #fe6254; }
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button.minimize > image { background-color: #fdc92d; }
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button.maximize > image { background-color: #28d33f; }
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) headerbar windowcontrols > button.close > image { background-color: #e9524a; }
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) headerbar windowcontrols > button.minimize > image { background-color: #f1ae1b; }
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) headerbar windowcontrols > button.maximize > image { background-color: #59c837; }
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button.close:active > image { background-color: #cb4e43; }
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button.minimize:active > image { background-color: #caa124; }
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button.maximize:active > image { background-color: #20a932; }
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) headerbar windowcontrols > button.close:active > image { background-color: #ba423b; }
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) headerbar windowcontrols > button.minimize:active > image { background-color: #c18b16; }
+window.drop-liquid-glass.lg-dark:not(.lg-accessible) headerbar windowcontrols > button.maximize:active > image { background-color: #47a02c; }
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button:hover:not(:disabled) > image {
+  box-shadow: inset 0 0 0 1px alpha(black, 0.32), inset 0 1px alpha(white, 0.44);
+}
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button:backdrop:not(:hover) > image {
+  background-color: mix(@window_bg_color, @window_fg_color, 0.35);
+  color: @window_fg_color;
+}
+window.drop-liquid-glass:not(.lg-accessible) headerbar windowcontrols > button:focus-visible,
+window.drop-liquid-glass:not(.lg-accessible) headerbar box.start > button.image-button:focus-visible,
+window.drop-liquid-glass:not(.lg-accessible) headerbar box.end > button.image-button:focus-visible,
+window.drop-liquid-glass:not(.lg-accessible) headerbar box.start > menubutton > button.image-button:focus-visible,
+window.drop-liquid-glass:not(.lg-accessible) headerbar box.end > menubutton > button.image-button:focus-visible,
+window.drop-liquid-glass:not(.lg-accessible) .lg-pill viewswitcher > button.toggle:focus-visible {
+  outline: 2px solid @accent_color;
+  outline-offset: -2px;
+}
+
+/* Opt-in gutters use Tahoe's 6px unit. Keep other Adwaita boxed lists native.
+ * Installed rows get individual resting fills under the labels and actions,
+ * independent of the transparency preset or the canvas beneath the group. */
+window.drop-liquid-glass:not(.lg-accessible) .lg-tahoe-group:not(.lg-reading-panel):not(.lg-readable) {
+  padding: 10px 12px;
+  color: @card_fg_color;
+  background-color: @card_bg_color;
+  background-image: linear-gradient(to bottom, alpha(currentColor, 0.03), alpha(currentColor, 0.02));
+  border-radius: 18px;
+  box-shadow: 0 3px 8px alpha(black, 0.15), inset 0 1px 0 alpha(white, 0.18);
+}
+window.drop-liquid-glass .lg-tahoe-group .dim-label:not(:disabled),
+window.drop-liquid-glass .lg-tahoe-row .dim-label:not(:disabled) {
   opacity: 1;
   color: @window_fg_color;
 }
+window.drop-liquid-glass:not(.lg-accessible) .lg-tahoe-group > box,
+window.drop-liquid-glass:not(.lg-accessible) .lg-tahoe-rows > box {
+  border-spacing: 6px;
+}
+window.drop-liquid-glass:not(.lg-accessible) .lg-tahoe-group > box > box.header:not(.single-line),
+window.drop-liquid-glass:not(.lg-accessible) .lg-tahoe-rows > box > box.header:not(.single-line) {
+  margin-bottom: 6px;
+}
+window.drop-liquid-glass:not(.lg-accessible) .lg-tahoe-rows list.boxed-list {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+window.drop-liquid-glass:not(.lg-accessible) .lg-tahoe-rows list.boxed-list > row.lg-tahoe-row:not(:selected) {
+  background-color: mix(@window_bg_color, @window_fg_color, 0.045);
+  color: @window_fg_color;
+  border: 1px solid alpha(@window_fg_color, 0.09);
+  border-radius: 16px;
+  background-image: linear-gradient(to bottom, alpha(currentColor, 0.03), transparent);
+  box-shadow: 0 3px 8px alpha(black, 0.15), inset 0 1px 0 alpha(white, 0.14);
+}
+window.drop-liquid-glass:not(.lg-accessible) .lg-tahoe-rows list.boxed-list > row.lg-tahoe-row + row.lg-tahoe-row {
+  margin-top: 6px;
+}
+
+/* MacTahoe upstream COPYING:
+ * Copyright (c) 2021 WhiteSur Developers
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+ * IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+ * DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+ * OR OTHER DEALINGS IN THE SOFTWARE.
+ */

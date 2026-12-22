@@ -652,8 +652,8 @@ fn new_client() -> Result<DiscoveryClient, String> {
 
 fn result_section(container: &gtk::Box, title: &str) -> gtk::Box {
     let section = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    section.add_css_class("lg-tahoe-group");
     let title = heading(title);
-    title.add_css_class("lg-readable");
     section.append(&title);
     container.append(&section);
     section

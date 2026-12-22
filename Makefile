@@ -15,6 +15,7 @@ METAINFO    := $(APP_ID).metainfo.xml
 MIME_XML    := dropinstall.xml
 ICON        := $(APP_ID).svg
 ORB_LICENSE := thinking-orbs.MIT.txt
+TAHOE_LICENSE := mactahoe.MIT.txt
 BINARY      := dropinstall
 
 INSTALL     ?= install
@@ -34,6 +35,7 @@ install:
 	$(INSTALL_DATA) data/icons/hicolor/scalable/apps/$(ICON) \
 		$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/$(ICON)
 	$(INSTALL_DATA) docs/licenses/$(ORB_LICENSE) $(DESTDIR)$(DATADIR)/doc/dropinstall/$(ORB_LICENSE)
+	$(INSTALL_DATA) docs/licenses/$(TAHOE_LICENSE) $(DESTDIR)$(DATADIR)/doc/dropinstall/$(TAHOE_LICENSE)
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(BINARY)
@@ -42,3 +44,4 @@ uninstall:
 	rm -f $(DESTDIR)$(DATADIR)/mime/packages/$(MIME_XML)
 	rm -f $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/$(ICON)
 	rm -f $(DESTDIR)$(DATADIR)/doc/dropinstall/$(ORB_LICENSE)
+	rm -f $(DESTDIR)$(DATADIR)/doc/dropinstall/$(TAHOE_LICENSE)

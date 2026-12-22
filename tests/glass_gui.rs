@@ -21,7 +21,7 @@ fn until(mut check: impl FnMut() -> bool) {
     }
 }
 
-fn contains_blur(paintable: &gtk::WidgetPaintable) -> Option<bool> {
+fn contains_nodes(paintable: &gtk::WidgetPaintable, names: &[&str]) -> Option<bool> {
     let width = paintable.intrinsic_width();
     let height = paintable.intrinsic_height();
     if width <= 0 || height <= 0 {
@@ -33,12 +33,13 @@ fn contains_blur(paintable: &gtk::WidgetPaintable) -> Option<bool> {
     // GSK serializes actual render nodes as a textual tree. An opaque border
     // or specular gradient alone must not count as a backdrop blur.
     let serialized = node.serialize();
-    Some(
+    Some(names.iter().all(|name| {
+        let token = format!("{name} {{");
         serialized
             .as_ref()
-            .windows(b"blur {".len())
-            .any(|bytes| bytes == b"blur {"),
-    )
+            .windows(token.len())
+            .any(|bytes| bytes == token.as_bytes())
+    }))
 }
 
 #[test]
@@ -86,18 +87,22 @@ fn blur_samples_a_separate_content_branch_and_respects_accessibility() {
     });
     let sample = gtk::WidgetPaintable::new(Some(&glass));
     window.present();
-    until(|| contains_blur(&sample) == Some(true));
+    until(|| contains_nodes(&sample, &["blur", "outset-shadow", "inset-shadow"]) == Some(true));
 
     glass.apply_style(GlassStyle {
         high_contrast: true,
         motion: true,
         ..GlassStyle::default()
     });
-    until(|| contains_blur(&sample) == Some(false));
+    until(|| {
+        ["blur", "outset-shadow", "inset-shadow"]
+            .into_iter()
+            .all(|name| contains_nodes(&sample, &[name]) == Some(false))
+    });
     glass.apply_style(GlassStyle::default());
-    until(|| contains_blur(&sample) == Some(true));
+    until(|| contains_nodes(&sample, &["blur", "outset-shadow", "inset-shadow"]) == Some(true));
 
     glass.set_backdrop(&overlay); // Sampling an ancestor would recurse.
-    until(|| contains_blur(&sample) == Some(false));
+    until(|| contains_nodes(&sample, &["blur"]) == Some(false));
     window.close();
 }

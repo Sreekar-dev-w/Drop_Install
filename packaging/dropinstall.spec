@@ -53,6 +53,7 @@ make DESTDIR=%{buildroot} PREFIX=%{_prefix} install
 %files
 %license LICENSE
 %license %{_datadir}/doc/dropinstall/thinking-orbs.MIT.txt
+%license %{_datadir}/doc/dropinstall/mactahoe.MIT.txt
 %doc README.md
 %{_bindir}/dropinstall
 %{_datadir}/applications/io.github.dropinstall.DropInstall.desktop
