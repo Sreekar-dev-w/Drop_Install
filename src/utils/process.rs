@@ -33,7 +33,19 @@ pub struct CommandSpec {
     pub args: Vec<OsString>,
     /// Whether the command must run with elevated privileges via polkit.
     pub privileged: bool,
+    input: Option<std::sync::Arc<StagedInput>>,
 }
+
+#[derive(Debug)]
+struct StagedInput(tempfile::TempDir);
+
+impl PartialEq for StagedInput {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.path() == other.0.path()
+    }
+}
+
+impl Eq for StagedInput {}
 
 impl CommandSpec {
     /// Create an unprivileged command.
@@ -45,7 +57,15 @@ impl CommandSpec {
             program: program.into(),
             args: args.into_iter().map(Into::into).collect(),
             privileged: false,
+            input: None,
         }
+    }
+
+    /// Keep a private directory containing an inspected input alive for as
+    /// long as this command (including any clones) can be executed.
+    pub(crate) fn keep_input(mut self, input: tempfile::TempDir) -> Self {
+        self.input = Some(std::sync::Arc::new(StagedInput(input)));
+        self
     }
 
     /// Mark this command as requiring privilege escalation through pkexec.

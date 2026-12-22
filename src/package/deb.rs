@@ -10,6 +10,7 @@ use std::path::Path;
 
 use super::metadata::{find_field, parse_control};
 use super::{Compression, InspectError, PackageMetadata};
+use crate::security::{path_safety::sanitize_archive_member, validation::limits};
 
 /// Entries in a `.deb` we care about.
 const MAX_AR_ENTRIES: usize = 128;
@@ -78,7 +79,7 @@ pub fn parse(path: &Path) -> Result<DebInfo, InspectError> {
 
     let mut debian_binary: Option<String> = None;
     let mut control_tar: Option<(Vec<u8>, Compression)> = None;
-    let mut data_compression = Compression::None;
+    let mut data_compression = None;
     let mut entries_seen = 0usize;
 
     while let Some(entry) = archive.next_entry() {
@@ -90,6 +91,12 @@ pub fn parse(path: &Path) -> Result<DebInfo, InspectError> {
         let identifier = entry.header().identifier().to_string();
 
         if identifier == "debian-binary" {
+            if debian_binary.is_some() {
+                return Err(InspectError::malformed(
+                    "deb",
+                    "duplicate debian-binary member",
+                ));
+            }
             let mut buf = Vec::new();
             entry
                 .by_ref()
@@ -98,16 +105,31 @@ pub fn parse(path: &Path) -> Result<DebInfo, InspectError> {
                 .map_err(|e| InspectError::malformed("deb", e.to_string()))?;
             debian_binary = Some(String::from_utf8_lossy(&buf).into_owned());
         } else if identifier.starts_with("control.tar") {
+            if control_tar.is_some() {
+                return Err(InspectError::malformed(
+                    "deb",
+                    "duplicate control.tar member",
+                ));
+            }
+            if entry.header().size() > limits::MAX_MEMBER_BYTES {
+                return Err(InspectError::malformed(
+                    "deb",
+                    "compressed control archive exceeds inspection limit",
+                ));
+            }
             let compression = compression_from_suffix(&identifier);
             let mut buf = Vec::new();
             entry
                 .by_ref()
-                .take(crate::security::validation::limits::MAX_MEMBER_BYTES)
+                .take(limits::MAX_MEMBER_BYTES)
                 .read_to_end(&mut buf)
                 .map_err(|e| InspectError::malformed("deb", e.to_string()))?;
             control_tar = Some((buf, compression));
         } else if identifier.starts_with("data.tar") {
-            data_compression = compression_from_suffix(&identifier);
+            if data_compression.is_some() {
+                return Err(InspectError::malformed("deb", "duplicate data.tar member"));
+            }
+            data_compression = Some(compression_from_suffix(&identifier));
         }
         // Any other member (copyright, md5sums, …) is simply skipped.
     }
@@ -124,14 +146,29 @@ pub fn parse(path: &Path) -> Result<DebInfo, InspectError> {
     let (control_tar, control_compression) =
         control_tar.ok_or_else(|| InspectError::malformed("deb", "missing control.tar member"))?;
 
-    let decompressed =
-        super::decompressor(control_compression, Box::new(Cursor::new(control_tar)))?;
-    let control_raw = crate::security::archive::read_tar_member(decompressed, &["control"])
-        .map_err(|e| InspectError::malformed("deb", e.to_string()))?
-        .ok_or_else(|| InspectError::malformed("deb", "control archive has no control file"))?;
-
+    let reader = Cursor::new(control_tar);
+    // Unlike sniffing, this check needs to see the whole compressed tar stream.
+    let decompressed: Box<dyn Read> = match control_compression {
+        Compression::Gzip => Box::new(flate2::read::MultiGzDecoder::new(reader)),
+        Compression::Xz => Box::new(liblzma::read::XzDecoder::new_multi_decoder(reader)),
+        _ => super::decompressor(control_compression, Box::new(reader))?,
+    };
+    let control_raw = read_control_member(decompressed)?;
     let control_text = String::from_utf8_lossy(&control_raw);
     let control = parse_control(&control_text);
+    for identity in ["Package", "Version", "Architecture"] {
+        if control
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case(identity))
+            .nth(1)
+            .is_some()
+        {
+            return Err(InspectError::malformed(
+                "deb",
+                format!("duplicate {identity} field"),
+            ));
+        }
+    }
     if find_field(&control, "Package").is_none() {
         return Err(InspectError::malformed(
             "deb",
@@ -143,8 +180,50 @@ pub fn parse(path: &Path) -> Result<DebInfo, InspectError> {
         control,
         debian_binary,
         control_compression,
-        data_compression,
+        data_compression: data_compression.unwrap_or(Compression::None),
     })
+}
+
+fn read_control_member(reader: impl Read) -> Result<Vec<u8>, InspectError> {
+    let malformed = |error: std::io::Error| InspectError::malformed("deb", error.to_string());
+    let mut archive = tar::Archive::new(reader.take(limits::MAX_SNIFF_BYTES + 1));
+    // Continue through zero blocks instead of treating a padded section as
+    // proof that there is no later copy of the metadata member.
+    archive.set_ignore_zeros(true);
+    let mut control = None;
+    for (index, entry) in archive.entries().map_err(malformed)?.enumerate() {
+        if index >= limits::MAX_SCAN_ENTRIES {
+            return Err(InspectError::malformed(
+                "deb",
+                "too many control archive entries",
+            ));
+        }
+        let mut entry = entry.map_err(malformed)?;
+        let path = entry.path().map_err(malformed)?;
+        if sanitize_archive_member(&path.to_string_lossy()).as_deref() != Some(Path::new("control"))
+        {
+            continue;
+        }
+        if control.is_some() {
+            return Err(InspectError::malformed("deb", "duplicate control file"));
+        }
+        if !entry.header().entry_type().is_file() || entry.size() > limits::MAX_MEMBER_BYTES {
+            return Err(InspectError::malformed(
+                "deb",
+                "control must be a regular file within the inspection limit",
+            ));
+        }
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).map_err(malformed)?;
+        control = Some(bytes);
+    }
+    if archive.into_inner().limit() == 0 {
+        return Err(InspectError::malformed(
+            "deb",
+            "decompressed control archive exceeds inspection limit",
+        ));
+    }
+    control.ok_or_else(|| InspectError::malformed("deb", "control archive has no control file"))
 }
 
 /// Map an ar member name suffix to a compression type.
@@ -237,6 +316,115 @@ mod tests {
         let path = write_temp(&dir, "nopkg.deb", &bytes);
         let err = parse(&path).unwrap_err();
         assert!(err.to_string().contains("Package field"), "{err}");
+    }
+
+    #[test]
+    fn rejects_duplicate_package_archive_members() {
+        let dir = tempdir().unwrap();
+        let reference = deb_with_control(
+            "Package: hello\nVersion: 1.0\nArchitecture: amd64\n",
+            "example",
+        )
+        .unwrap();
+        for (name, duplicate_name, expected) in [
+            (
+                "debian-binary",
+                "debian-binary",
+                "duplicate debian-binary member",
+            ),
+            (
+                "control.tar.gz",
+                "control.tar.xz",
+                "duplicate control.tar member",
+            ),
+            ("data.tar.gz", "data.tar.gz", "duplicate data.tar member"),
+        ] {
+            let mut input = ar::Archive::new(Cursor::new(&reference));
+            let mut builder = ar::Builder::new(Vec::new());
+            let mut duplicate = Vec::new();
+            while let Some(entry) = input.next_entry() {
+                let mut entry = entry.unwrap();
+                let identifier = entry.header().identifier().to_string();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                let header = ar::Header::new(identifier.clone(), bytes.len() as u64);
+                builder.append(&header, &bytes[..]).unwrap();
+                if identifier == name {
+                    duplicate = bytes;
+                }
+            }
+            assert!(!duplicate.is_empty());
+            builder
+                .append(
+                    &ar::Header::new(duplicate_name.into(), duplicate.len() as u64),
+                    &duplicate[..],
+                )
+                .unwrap();
+            let path = write_temp(&dir, "duplicate.deb", &builder.into_inner().unwrap());
+            let error = parse(&path).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_control_files_in_metadata_tar() {
+        let mut tar = tar::Builder::new(Vec::new());
+        for name in ["./control", "control"] {
+            let data = b"Package: hello\nVersion: 1.0\nArchitecture: amd64\n";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(0o644);
+            tar.append_data(&mut header, name, &data[..]).unwrap();
+        }
+        let error = read_control_member(Cursor::new(tar.into_inner().unwrap())).unwrap_err();
+        assert!(
+            error.to_string().contains("duplicate control file"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn checks_all_gzip_members_of_the_control_archive() {
+        let dir = tempdir().unwrap();
+        let control = "Package: hello\nVersion: 1.0\nArchitecture: amd64\n";
+        let frame = control_tar_gz(control).unwrap();
+        let compressed = [&frame[..], &frame[..]].concat();
+        let mut builder = ar::Builder::new(Vec::new());
+        for (name, data) in [
+            ("debian-binary", &b"2.0\n"[..]),
+            ("control.tar.gz", &compressed[..]),
+        ] {
+            builder
+                .append(&ar::Header::new(name.into(), data.len() as u64), data)
+                .unwrap();
+        }
+        let path = write_temp(&dir, "multiple-frames.deb", &builder.into_inner().unwrap());
+        let error = parse(&path).unwrap_err();
+        assert!(
+            error.to_string().contains("duplicate control file"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn rejects_case_insensitive_duplicate_identity_fields() {
+        let dir = tempdir().unwrap();
+        let control = "Package: hello\nVersion: 1.0\nArchitecture: amd64\n";
+        for (field, repeated) in [
+            ("Package", "package: hello"),
+            ("Version", "VERSION: 1.0"),
+            ("Architecture", "architecture: amd64"),
+        ] {
+            let bytes = deb_with_control(&format!("{control}{repeated}\n"), "").unwrap();
+            let path = write_temp(&dir, "duplicate.deb", &bytes);
+            let error = parse(&path).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("duplicate {field} field")),
+                "{error}"
+            );
+        }
     }
 
     #[test]

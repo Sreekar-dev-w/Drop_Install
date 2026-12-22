@@ -26,6 +26,20 @@ fn pump_until(condition: impl Fn() -> bool) {
     assert!(condition(), "GTK timed out waiting for the expected state");
 }
 
+fn find_stack(root: &gtk::Widget) -> Option<adw::ViewStack> {
+    if let Ok(stack) = root.clone().downcast::<adw::ViewStack>() {
+        return Some(stack);
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(stack) = find_stack(&widget) {
+            return Some(stack);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
 fn package() -> Inspection {
     let mut metadata = PackageMetadata::empty();
     metadata.name = Some("Example package".into());
@@ -102,6 +116,16 @@ fn compact_window_applies_preferences_and_renders_real_event_flow() {
     assert_eq!(window.size_request(), (380, 440));
     assert!(window.has_css_class("drop-compact"));
     assert!(!core.nav.is_animate_transitions());
+    let tabs = find_stack(core.nav.upcast_ref()).expect("main view stack");
+    let mut titles = Vec::new();
+    for name in ["install", "installed", "discover"] {
+        let child = tabs.child_by_name(name).expect("each main tab has content");
+        titles.push(tabs.page(&child).title().unwrap().to_string());
+        tabs.set_visible_child_name(name);
+        assert_eq!(tabs.visible_child_name().as_deref(), Some(name));
+    }
+    assert_eq!(titles, ["Install File", "Installed Apps", "Discover"]);
+    tabs.set_visible_child_name("install");
     core.present();
     pump_until(|| window.is_mapped() && window.width() > 0 && window.height() > 0);
     snapshot(&core, "home-midnight");

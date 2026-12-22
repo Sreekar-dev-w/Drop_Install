@@ -8,10 +8,14 @@
 
 pub mod apt;
 pub mod dnf;
+pub mod inventory;
 pub mod pacman;
 pub mod verify;
 pub mod zypper;
 
+use std::fs::{OpenOptions, Permissions};
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -19,7 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use thiserror::Error;
 
-use crate::package::{InspectError, Inspection, PackageFormat};
+use crate::package::{InspectError, Inspection, PackageFormat, compat, flatpak};
 use crate::system::SystemInfo;
 use crate::system::distro::DistroFamily;
 use crate::utils::process::{CommandSpec, which};
@@ -34,6 +38,8 @@ pub enum InstallError {
     ManagerMissing(String),
     #[error(transparent)]
     Inspect(#[from] InspectError),
+    #[error("Flatpak: {0}")]
+    Flatpak(String),
 }
 
 /// Progress/status events emitted while an operation runs.
@@ -169,7 +175,199 @@ pub fn resolve_spec_with(
         PackageFormat::AppImage => Err(InstallError::Unsupported(
             "AppImages are integrated for the current user, not installed system-wide".into(),
         )),
+        PackageFormat::FlatpakRef | PackageFormat::FlatpakBundle => {
+            let program =
+                lookup("flatpak").ok_or_else(|| InstallError::ManagerMissing("Flatpak".into()))?;
+            flatpak_install_spec(program, inspection, system)
+        }
     }
+}
+
+/// Build the native transaction corresponding to the already confirmed review.
+/// This does not change ownership: all system installs still use the native manager.
+pub fn resolve_reviewed_spec(
+    inspection: &Inspection,
+    system: &SystemInfo,
+    relation: crate::package::version::VersionRelation,
+) -> Result<CommandSpec, InstallError> {
+    use crate::package::version::VersionRelation::*;
+    if relation == Unknown {
+        return Err(InstallError::Unsupported(
+            "the installed version was not confirmed".into(),
+        ));
+    }
+    let mut spec = resolve_spec(inspection, system)?;
+    match (inspection.format, &system.distro.family, relation) {
+        (PackageFormat::Deb, _, Same) => spec.args.insert(1, "--reinstall".into()),
+        (PackageFormat::Deb, _, Downgrade) => spec.args.insert(1, "--allow-downgrades".into()),
+        (PackageFormat::Rpm, DistroFamily::Suse, Same) => spec.args.insert(2, "--force".into()),
+        (PackageFormat::Rpm, DistroFamily::Suse, Downgrade) => {
+            spec.args.insert(2, "--oldpackage".into())
+        }
+        (PackageFormat::Rpm, DistroFamily::Fedora, Same) => spec.args[0] = "reinstall".into(),
+        (PackageFormat::Rpm, DistroFamily::Fedora, Downgrade) => spec.args[0] = "downgrade".into(),
+        (
+            PackageFormat::FlatpakBundle | PackageFormat::FlatpakRef,
+            _,
+            Same | Upgrade | Downgrade,
+        ) => {
+            return Err(InstallError::Unsupported(
+                "use Installed Apps to update an installed Flatpak".into(),
+            ));
+        }
+        _ => {}
+    }
+    Ok(spec)
+}
+
+fn flatpak_install_spec(
+    program: PathBuf,
+    inspection: &Inspection,
+    system: &SystemInfo,
+) -> Result<CommandSpec, InstallError> {
+    let input = flatpak::read(&inspection.path, inspection.format)?;
+    if input.metadata != inspection.metadata || input.warnings != inspection.warnings {
+        return Err(InstallError::Flatpak(
+            "package changed after inspection; inspect it again before installing".into(),
+        ));
+    }
+    let arch = input
+        .metadata
+        .architecture
+        .as_deref()
+        .map(flatpak::architecture)
+        .unwrap_or_else(|| system.arch.clone());
+    let compatibility = compat::check(inspection.format, &arch, system);
+    if !compatibility.compatible {
+        return Err(InstallError::NotCompatible(compatibility.reason));
+    }
+    let stage_error = |e| InstallError::Flatpak(format!("cannot stage inspected input: {e}"));
+    let stage = tempfile::Builder::new()
+        .prefix("dropinstall-flatpak-")
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(stage_error)?;
+    let path = stage
+        .path()
+        .join(format!("package{}", inspection.format.extension()));
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| file.write_all(&input.content))
+        .map_err(stage_error)?;
+    let kind = if inspection.format == PackageFormat::FlatpakRef {
+        "--from"
+    } else {
+        "--bundle"
+    };
+    let mut spec = CommandSpec::new(
+        program,
+        [
+            "install",
+            "--user",
+            "--noninteractive",
+            "--assumeyes",
+            kind,
+            "--",
+        ],
+    );
+    spec.args.push(path.into_os_string());
+    Ok(spec.keep_input(stage))
+}
+
+fn flatpak_program() -> Result<PathBuf, InstallError> {
+    which("flatpak").ok_or_else(|| InstallError::ManagerMissing("Flatpak".into()))
+}
+
+/// Query only user-installed applications and match the complete, case-sensitive ID.
+/// Run off the GTK thread; even this local query invokes the Flatpak CLI.
+pub fn flatpak_is_installed(id: &str) -> Result<bool, InstallError> {
+    Ok(!flatpak_installed_refs(&flatpak_program()?, id)?.is_empty())
+}
+
+/// Request an unprivileged update for one exact, already installed app ref.
+/// Flatpak can still apply the configured origin's end-of-life rebase policy.
+pub fn flatpak_update_spec(id: &str) -> Result<CommandSpec, InstallError> {
+    flatpak_action_spec(flatpak_program()?, "update", id)
+}
+
+/// Request an unprivileged removal without deleting app data or explicitly
+/// removing related refs. Flatpak can still clean up newly unused runtimes.
+pub fn flatpak_uninstall_spec(id: &str) -> Result<CommandSpec, InstallError> {
+    flatpak_action_spec(flatpak_program()?, "uninstall", id)
+}
+
+fn flatpak_action_spec(
+    program: PathBuf,
+    operation: &str,
+    id: &str,
+) -> Result<CommandSpec, InstallError> {
+    let refs = flatpak_installed_refs(&program, id)?;
+    build_flatpak_action(program, operation, &refs)
+}
+
+fn build_flatpak_action(
+    program: PathBuf,
+    operation: &str,
+    refs: &[String],
+) -> Result<CommandSpec, InstallError> {
+    let reference = match refs {
+        [] => {
+            return Err(InstallError::Flatpak(
+                "application is not installed for the current user".into(),
+            ));
+        }
+        [reference] => reference,
+        _ => {
+            return Err(InstallError::Flatpak(
+                "multiple branches or architectures are installed; refusing to pick one".into(),
+            ));
+        }
+    };
+    let mut args = vec![
+        operation,
+        "--user",
+        "--app",
+        "--noninteractive",
+        "--assumeyes",
+        "--no-related",
+    ];
+    if operation == "update" {
+        args.push("--no-deps");
+    }
+    args.extend(["--", reference]);
+    Ok(CommandSpec::new(program, args))
+}
+
+fn flatpak_installed_refs(
+    program: &std::path::Path,
+    id: &str,
+) -> Result<Vec<String>, InstallError> {
+    if !flatpak::valid_id(id) {
+        return Err(InstallError::Flatpak("invalid application ID".into()));
+    }
+    let spec = CommandSpec::new(program, ["list", "--user", "--app", "--columns=ref"]);
+    let output = crate::utils::process::run_capture(&spec)
+        .map_err(|e| InstallError::Flatpak(e.to_string()))?;
+    let stdout = inventory::checked_list_output(&output).map_err(InstallError::Flatpak)?;
+    parse_installed_flatpak_refs(stdout, id)
+}
+
+fn parse_installed_flatpak_refs(output: &[u8], id: &str) -> Result<Vec<String>, InstallError> {
+    let text = std::str::from_utf8(output)
+        .map_err(|_| InstallError::Flatpak("invalid list output".into()))?;
+    let mut refs = Vec::new();
+    for line in text.lines().filter(|line| !line.is_empty()) {
+        let reference = inventory::normalized_ref(line).map_err(InstallError::Flatpak)?;
+        if flatpak::app_ref(&reference).is_some_and(|(app_id, _, _)| app_id == id) {
+            refs.push(reference);
+        }
+    }
+    refs.sort_unstable();
+    refs.dedup();
+    Ok(refs)
 }
 
 /// Maximum characters kept from a single output line.
@@ -214,6 +412,16 @@ async fn async_execute(
     cancel: &CancelToken,
     tx: Sender<InstallEvent>,
 ) -> InstallOutcome {
+    if cancel.is_cancelled() {
+        let outcome = InstallOutcome {
+            success: false,
+            cancelled: true,
+            exit_code: None,
+            summary: "Operation cancelled".into(),
+        };
+        let _ = tx.send(InstallEvent::Finished(outcome.clone()));
+        return outcome;
+    }
     let display = spec.display();
     let _ = tx.send(InstallEvent::Step(format!("Running {display}")));
 
@@ -290,12 +498,14 @@ async fn async_execute(
 
     let cancelled = cancel.is_cancelled();
     let exit_code = status.as_ref().ok().and_then(|s| s.code());
-    let success = !cancelled && status.is_ok_and(|s| s.success());
+    let success = !cancelled && status.as_ref().is_ok_and(|s| s.success());
 
     let summary = if cancelled {
         "Operation cancelled".to_string()
     } else if success {
         "Completed successfully".to_string()
+    } else if let Err(error) = status {
+        format!("Could not wait for the package manager: {error}")
     } else {
         match exit_code {
             Some(code) => format!("Failed with exit code {code}"),
@@ -316,17 +526,41 @@ async fn async_execute(
 /// Read a pipe line-by-line, forwarding events (bounded line length).
 async fn pump<R: tokio::io::AsyncRead + Unpin>(reader: R, stderr: bool, tx: Sender<InstallEvent>) {
     use tokio::io::AsyncBufReadExt;
-    let mut lines = tokio::io::BufReader::new(reader).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let line = if line.chars().count() > MAX_LINE_CHARS {
-            let mut truncated: String = line.chars().take(MAX_LINE_CHARS).collect();
-            truncated.push('…');
-            truncated
-        } else {
-            line
-        };
-        if tx.send(InstallEvent::Output { stderr, line }).is_err() {
-            break; // receiver gone (UI closed)
+    const MAX_LINE_BYTES: usize = MAX_LINE_CHARS * 4;
+    let mut reader = tokio::io::BufReader::new(reader);
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    while let Ok(buf) = reader.fill_buf().await {
+        let eof = buf.is_empty();
+        let newline = buf.iter().position(|&byte| byte == b'\n');
+        let end = newline.unwrap_or(buf.len());
+        let keep = end.min(MAX_LINE_BYTES - bytes.len());
+        bytes.extend_from_slice(&buf[..keep]);
+        truncated |= keep < end;
+        reader.consume(end + usize::from(newline.is_some()));
+
+        if newline.is_some() || (eof && !bytes.is_empty()) {
+            let bytes = if newline.is_some() && !truncated {
+                bytes.strip_suffix(b"\r").unwrap_or(&bytes)
+            } else {
+                &bytes
+            };
+            let text = String::from_utf8_lossy(bytes);
+            let mut chars = text.chars();
+            let mut line: String = chars.by_ref().take(MAX_LINE_CHARS).collect();
+            if truncated || chars.next().is_some() {
+                line.push('…');
+            }
+            if tx.send(InstallEvent::Output { stderr, line }).is_err() {
+                break; // receiver gone (UI closed)
+            }
+        }
+        if eof {
+            break;
+        }
+        if newline.is_some() {
+            bytes.clear();
+            truncated = false;
         }
     }
 }
@@ -482,6 +716,116 @@ mod tests {
         assert!(matches!(err, InstallError::Unsupported(_)));
     }
 
+    #[test]
+    fn flatpak_install_passes_private_checked_copy() {
+        let sys = system(DistroFamily::Unknown, &[]);
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("example ; no shell.flatpakref");
+        let reference = "[Flatpak Ref]\nName=org.example.App\nUrl=https://example.net/repo/\nGPGKey=YWJjZGVmZ2hpams=\nRuntimeRepo=https://example.net/repo.flatpakrepo\n";
+        std::fs::write(&source, reference).unwrap();
+        let insp = crate::package::inspect(&source, &sys).unwrap();
+        let lookup = fake_lookup(&[("flatpak", "/usr/bin/no-execution-flatpak")]);
+        let spec = resolve_spec_with(&insp, &sys, &lookup).unwrap();
+        assert!(!spec.privileged);
+        assert_eq!(
+            spec.args[..6],
+            [
+                "install",
+                "--user",
+                "--noninteractive",
+                "--assumeyes",
+                "--from",
+                "--"
+            ]
+        );
+        let copy = PathBuf::from(&spec.args[6]);
+        assert_ne!(copy, source);
+        assert_eq!(
+            std::fs::metadata(copy.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o077,
+            0
+        );
+        assert_eq!(
+            std::fs::metadata(&copy).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        let checked = std::fs::read_to_string(&copy).unwrap();
+        assert!(!checked.contains("RuntimeRepo="));
+        std::fs::write(&source, reference.replace("example.net", "changed.net")).unwrap();
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), checked);
+        assert!(matches!(
+            resolve_spec_with(&insp, &sys, &lookup),
+            Err(InstallError::Flatpak(_))
+        ));
+        drop(spec);
+        assert!(!copy.exists());
+    }
+
+    #[test]
+    fn flatpak_bundle_args_and_wrong_architecture() {
+        let sys = system(DistroFamily::Unknown, &[]);
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("bundle.renamed");
+        std::fs::write(
+            &source,
+            include_bytes!("../../tests/fixtures/example.flatpak"),
+        )
+        .unwrap();
+        let insp = crate::package::inspect(&source, &sys).unwrap();
+        let lookup = fake_lookup(&[("flatpak", "/usr/bin/no-execution-flatpak")]);
+        let spec = resolve_spec_with(&insp, &sys, &lookup).unwrap();
+        assert!(!spec.privileged);
+        assert_eq!(spec.args[4], "--bundle");
+        let mut arm = sys;
+        arm.arch = Arch::Aarch64;
+        assert!(matches!(
+            resolve_spec_with(&insp, &arm, &lookup),
+            Err(InstallError::NotCompatible(_))
+        ));
+    }
+
+    #[test]
+    fn flatpak_list_and_action_match_exact_id_and_ref() {
+        let id = "org.example.App";
+        let output = b"org.example.App.Helper/x86_64/stable\norg.example.APP/x86_64/stable\norg.example.App/x86_64/stable\n";
+        let refs = parse_installed_flatpak_refs(output, id).unwrap();
+        assert_eq!(refs, ["app/org.example.App/x86_64/stable"]);
+        assert!(
+            parse_installed_flatpak_refs(
+                b"org.example.App/x86_64/stable\norg.example.App/not an arch/beta\n",
+                id,
+            )
+            .is_err()
+        );
+        for operation in ["update", "uninstall"] {
+            let spec = build_flatpak_action("/usr/bin/flatpak".into(), operation, &refs).unwrap();
+            assert!(!spec.privileged);
+            let mut expected = vec![
+                operation,
+                "--user",
+                "--app",
+                "--noninteractive",
+                "--assumeyes",
+                "--no-related",
+            ];
+            if operation == "update" {
+                expected.push("--no-deps");
+            }
+            expected.extend(["--", refs[0].as_str()]);
+            assert_eq!(spec.args, expected);
+        }
+        let multiple = parse_installed_flatpak_refs(
+            b"org.example.App/x86_64/stable\norg.example.App/x86_64/beta\n",
+            id,
+        )
+        .unwrap();
+        assert!(build_flatpak_action("/usr/bin/flatpak".into(), "uninstall", &multiple).is_err());
+        assert!(build_flatpak_action("/usr/bin/flatpak".into(), "update", &[]).is_err());
+    }
+
     fn run(spec: &CommandSpec) -> (InstallOutcome, Vec<InstallEvent>) {
         let cancel = CancelToken::new();
         let (tx, rx) = channel();
@@ -514,6 +858,35 @@ mod tests {
             events
                 .iter()
                 .any(|e| matches!(e, InstallEvent::Finished(_)))
+        );
+    }
+
+    #[test]
+    fn output_pump_truncates_lines_and_keeps_draining_after_invalid_utf8() {
+        let mut bytes = vec![b'a'; 20 * MAX_LINE_CHARS];
+        bytes.extend_from_slice(b"\n\xff\ncomplete");
+        let (tx, rx) = channel();
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(pump(bytes.as_slice(), false, tx));
+        let lines: Vec<_> = rx
+            .try_iter()
+            .filter_map(|event| {
+                if let InstallEvent::Output { line, .. } = event {
+                    Some(line)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                format!("{}…", "a".repeat(MAX_LINE_CHARS)),
+                "�".into(),
+                "complete".into()
+            ]
         );
     }
 
@@ -562,16 +935,17 @@ mod tests {
 
     #[test]
     fn cancellation_before_start_is_honoured() {
-        let sleep = which("sleep").expect("sleep must exist");
-        let spec = CommandSpec::new(sleep, ["30"]);
+        let spec = CommandSpec::new("/nonexistent/definitely-missing", Vec::<String>::new());
         let cancel = CancelToken::new();
         cancel.cancel();
-        let (tx, _rx) = channel();
-        let started = std::time::Instant::now();
+        let (tx, rx) = channel();
         let outcome = execute(&spec, &cancel, tx);
-        assert!(outcome.cancelled);
-        // The process is killed promptly rather than running for 30s.
-        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(outcome.cancelled, "{}", outcome.summary);
+        assert!(!outcome.success);
+        assert!(matches!(
+            rx.try_iter().collect::<Vec<_>>().as_slice(),
+            [InstallEvent::Finished(_)]
+        ));
     }
 
     #[test]

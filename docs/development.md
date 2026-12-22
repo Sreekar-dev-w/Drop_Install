@@ -81,7 +81,7 @@ inspection path is exercised for real.
   not `valign`, `FileDialog::set_filters` takes `Option<&impl IsA<ListModel>>`.
   Check the registry source before assuming a signature.
 * **`Rc` never crosses a thread boundary.** Workers get
-  `mpsc::Sender<UiEvent>`; the main loop drains it on a 75 ms tick.
+  a Tokio channel sender; the GLib main loop wakes on messages.
 * **Edition 2024 / let-chains** are fine (rustc 1.89+): `if let Some(x) = a && cond`.
 
 ## GUI verification
@@ -160,15 +160,13 @@ Recorded honestly; none of these is a silent failure.
     For example, a Niri user can opt in to a rule matching app ID
     `io.github.dropinstall.DropInstall` with `open-floating true`. DropInstall
     never installs or edits a compositor rule.
-12. **AppImage location and safety policy**: managed copies stay under
-    `$XDG_DATA_HOME/dropinstall/apps`. Settings can control the optional
-    launcher, icon, and cache refresh for future integrations. Inspection
-    and compatibility checks cannot be disabled. Removal preserves portable
-    data alongside the binary. Existing managed applications are not
-    automatically replaced. Native upgrade/downgrade classification and
-    managed AppImage update/rollback are not implemented here.
-13. **Detection and diagnostics scope**: there is no Flatpak or desktop-entry
-    identity matcher, persistent application log collector, or metadata cache
-    to clear. Settings can view the current session's install log and copy a
-    separate allowlisted report without that log, raw paths, or environment
-    values. There are no placeholder controls for unsupported operations.
+12. **Managed AppImage storage**: `$XDG_DATA_HOME/dropinstall/appimages`
+    is the default for new imports. Preferences can choose a parent for
+    new imports; neither this preference nor an upgrade moves existing apps.
+    A confirmed replacement retains one rollback version. Legacy entries
+    under `dropinstall/apps` are not automatically migrated or replaced.
+13. **Discovery and management scope**: AUR is read-only; native inventory
+    currently requires pacman; Flatpak management is user scope only.
+    Downloads and candidates do not constitute publisher verification.
+    Settings can view the current session's installation output and copy
+    a separate allowlisted diagnostic report without logs or environment.

@@ -38,6 +38,8 @@ pub fn mime_type_for(format: PackageFormat) -> &'static str {
         PackageFormat::Rpm => MIME_RPM,
         PackageFormat::AppImage => MIME_APPIMAGE,
         PackageFormat::Arch => MIME_ARCH,
+        PackageFormat::FlatpakRef => "application/vnd.flatpak.ref",
+        PackageFormat::FlatpakBundle => "application/vnd.flatpak",
     }
 }
 

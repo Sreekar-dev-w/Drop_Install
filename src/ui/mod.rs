@@ -7,29 +7,34 @@
 
 pub mod core;
 pub mod details;
+mod discover_view;
 pub mod gallery;
 pub mod history;
 pub mod home;
+mod installed_view;
 mod orb;
 pub mod progress;
+mod review;
 pub mod settings;
 pub mod theme;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc;
 
 use adw::prelude::*;
 use gtk::glib;
 
 use crate::config::APP_ID;
-use crate::package::Inspection;
 
 /// Events flowing from worker threads into the GTK main loop.
 pub enum UiEvent {
     /// Background inspection finished.
-    Inspected(Box<Result<Inspection, String>>),
+    Inspected {
+        generation: u64,
+        result: Box<Result<review::Review, String>>,
+        download: Option<tempfile::NamedTempFile>,
+    },
     /// Progress update from an installation.
     Install(crate::installer::InstallEvent),
     /// A worker started a real pre-install compatibility or metadata check.
@@ -68,7 +73,7 @@ pub fn plain(text: &str) -> gtk::glib::GString {
 }
 
 /// Sender half of the event channel: `Send + Clone`, handed to workers.
-pub type EventSender = mpsc::Sender<UiEvent>;
+pub type EventSender = tokio::sync::mpsc::UnboundedSender<UiEvent>;
 
 /// Run the GUI. Returns the process exit code.
 pub fn run(initial_files: Vec<PathBuf>) -> i32 {
@@ -88,7 +93,7 @@ pub fn run(initial_files: Vec<PathBuf>) -> i32 {
         let ui = ui.clone();
         app.connect_activate(move |app| {
             let mut slot = ui.borrow_mut();
-            if slot.is_none() {
+            if slot.as_ref().is_none_or(|core| core.window().is_none()) {
                 *slot = Some(core::UiCore::build(app));
             }
             if let Some(core) = slot.as_ref() {
@@ -105,7 +110,7 @@ pub fn run(initial_files: Vec<PathBuf>) -> i32 {
 
             let core = {
                 let mut slot = ui.borrow_mut();
-                if slot.is_none() {
+                if slot.as_ref().is_none_or(|core| core.window().is_none()) {
                     *slot = Some(core::UiCore::build(app));
                 }
                 slot.as_ref().expect("UI just created").clone()

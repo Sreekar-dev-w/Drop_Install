@@ -1,10 +1,42 @@
 # Security model
 
-DropInstall's job is to take a file a stranger may have sent you and
-turn it into an administrator-authenticated package manager invocation.
-That is a small number of steps, and each one is a place where a naive
-implementation gets compromised. This document records what the threats
-are and which code deals with each.
+DropInstall inspects untrusted package input before it can be handed to
+an installer. Structural integrity and compatibility are not publisher
+verification. Only download and install software from sources you trust.
+
+## v0.2 trust boundaries
+
+- Details and installation use the same privately staged bytes. Install
+  requests recheck the installed-package status before handoff; the package
+  manager acquires its own transaction locks. Native installs still have
+  the package manager’s normal effects, including maintainer scripts.
+  Debian rejects ambiguous metadata. Arch handoff checks for exactly one
+  regular `.PKGINFO` within a bounded full archive scan and refuses unsafe
+  entry paths. Large inputs can be refused if the scan cannot finish within
+  its resource limits.
+- AppImage imports validate a non-executable staged copy. The registry
+  records SHA-256 to detect byte changes, not to authenticate publishers.
+  State is restricted to the user, replacement is serialized, and an
+  ambiguous identity or stale confirmation cannot replace an existing app.
+- Flatpak file parsing does not launch Flatpak. A reference must provide
+  an HTTPS repository and a syntactically valid key field; the key is
+  supplied by the reference, not independently trusted by DropInstall.
+  Runtime-repository and remote-name hints are discarded before handoff.
+  Bundle inspection supports bounded standalone OSTree application bundles
+  and checks structural consistency and object digests, not publisher trust.
+- Discovery uses HTTPS with exact host allowlists, revalidates redirects,
+  bounds responses and request times, and stages downloads in private
+  temporary files. AUR recipes are shown as text. There is no execution
+  or unattended installation from provider metadata.
+- Where the exact installed version cannot be determined, the GUI stops
+  replacement rather than guessing. It requires explicit consent when the
+  reviewed native action is a downgrade. Another process can still change
+  installed native packages between DropInstall's recheck and the manager
+  acquiring its transaction lock. Avoid running concurrent native package
+  operations when the exact version transition matters.
+- User Flatpak actions refuse ambiguous refs. Confirming an update does
+  not pin the remote transaction: Flatpak may follow an end-of-life rebase.
+  Flatpak can also clean up runtimes when they become unused.
 
 ## Threat model
 
@@ -17,10 +49,10 @@ are and which code deals with each.
 | 5 | Shell metacharacters in a file name reaching a shell | `utils::process::CommandSpec` — argv arrays only |
 | 6 | A file name that looks like a command-line option (`--remove-evil`) | `sanitize_file_component`, `starts_with('-')` refusal in `installer::verify` |
 | 7 | Running install scripts during *inspection* | inspection never spawns a process |
-| 8 | Running the GUI as root | documented; no code path re-execs elevated on its own |
+| 8 | Running the GUI or user management as root | rejected by the CLI entry point; GUI does not re-exec itself with elevated privileges |
 | 9 | Storing a password | impossible — authentication is polkit's, in another process |
 | 10 | Silently stealing another application's file associations | `integration::mime` requires explicit `force` + confirmation + backup |
-| 11 | Silently overwriting an existing AppImage integration | `AlreadyExists` error; user must uninstall first |
+| 11 | Silently overwriting an existing AppImage integration | The managed registry requires a reviewed, unchanged match and explicit replacement consent. Legacy integrations are not replaced. |
 | 12 | Uninstalling files DropInstall did not create | `integration::appimage::uninstall` only removes paths inside its own managed directories |
 | 13 | A corrupt or hostile settings/history file crashing the app | serde defaults + corrupt-file tolerance in `storage` |
 | 14 | A tampered AppImage integration record pointing outside the managed directories | prefix checks against `apps_dir()` / `applications_dir()` before every removal |

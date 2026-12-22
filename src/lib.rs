@@ -6,9 +6,11 @@
 
 pub mod arguments;
 pub mod config;
+pub mod discovery;
 pub mod installer;
 pub mod integration;
 pub mod package;
+pub mod registry;
 pub mod security;
 pub mod storage;
 pub mod system;

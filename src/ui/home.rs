@@ -16,7 +16,20 @@ pub fn build(core: &Rc<UiCore>) -> adw::NavigationPage {
 
     let header = core.page_header(APP_NAME, "");
     header.set_centering_policy(adw::CenteringPolicy::Loose);
-    header.set_title_widget(Some(&brand()));
+    let tabs = adw::ViewStack::new();
+    // Explicitly use the requested switcher; supported by the libadwaita 1.4 baseline.
+    #[allow(deprecated)]
+    let switcher = adw::ViewSwitcherTitle::builder()
+        .title(APP_NAME)
+        .stack(&tabs)
+        .build();
+    header.set_title_widget(Some(&switcher));
+    let bottom = adw::ViewSwitcherBar::builder().stack(&tabs).build();
+    switcher
+        .bind_property("title-visible", &bottom, "reveal")
+        .sync_create()
+        .build();
+    toolbar.add_bottom_bar(&bottom);
 
     // pack_end places the first button closest to the window controls.
     let settings_button = header_action("open-menu-symbolic", "Settings");
@@ -40,6 +53,9 @@ pub fn build(core: &Rc<UiCore>) -> adw::NavigationPage {
         .valign(gtk::Align::Start)
         .build();
 
+    let branding = brand();
+    branding.set_halign(gtk::Align::Center);
+    content.append(&branding);
     content.append(&drop_zone(core));
     content.append(&system_summary(core));
     let (recent, rows) = recent_group(core);
@@ -69,7 +85,27 @@ pub fn build(core: &Rc<UiCore>) -> adw::NavigationPage {
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
         .build();
-    toolbar.set_content(Some(&scrolled));
+    tabs.add_titled_with_icon(
+        &scrolled,
+        Some("install"),
+        "Install File",
+        "folder-download-symbolic",
+    );
+    tabs.add_titled_with_icon(
+        &super::installed_view::build(core),
+        Some("installed"),
+        "Installed Apps",
+        "view-list-symbolic",
+    );
+    let discover = super::discover_view::build(core);
+    tabs.add_titled_with_icon(
+        &discover.widget,
+        Some("discover"),
+        "Discover",
+        "system-search-symbolic",
+    );
+    toolbar.set_content(Some(&tabs));
+    *core.home_tabs.borrow_mut() = Some((tabs, discover));
 
     adw::NavigationPage::builder()
         .tag("home")
@@ -200,6 +236,8 @@ fn system_summary(core: &UiCore) -> gtk::Box {
         PackageFormat::Rpm,
         PackageFormat::AppImage,
         PackageFormat::Arch,
+        PackageFormat::FlatpakBundle,
+        PackageFormat::FlatpakRef,
     ]
     .iter()
     .map(PackageFormat::extension)
@@ -239,7 +277,14 @@ fn open_chooser(core: &Rc<UiCore>) {
 
     let packages = gtk::FileFilter::new();
     packages.set_name(Some("Package files"));
-    for pattern in ["*.deb", "*.rpm", "*.AppImage", "*.pkg.tar.*"] {
+    for pattern in [
+        "*.deb",
+        "*.rpm",
+        "*.AppImage",
+        "*.pkg.tar.*",
+        "*.flatpak",
+        "*.flatpakref",
+    ] {
         packages.add_pattern(pattern);
     }
     let all = gtk::FileFilter::new();

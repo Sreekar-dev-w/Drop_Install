@@ -5,12 +5,21 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 
+use crate::package::version::VersionRelation;
 use crate::package::{Compatibility, Inspection, InstallMethod};
 use crate::ui::core::UiCore;
 use crate::utils::filesystem::human_size;
 
 /// Build the details page for `inspection`.
 pub fn build(core: &Rc<UiCore>, inspection: &Rc<Inspection>) -> adw::NavigationPage {
+    build_reviewed(core, inspection, None)
+}
+
+pub(super) fn build_reviewed(
+    core: &Rc<UiCore>,
+    inspection: &Rc<Inspection>,
+    problem: Option<&str>,
+) -> adw::NavigationPage {
     let toolbar = adw::ToolbarView::new();
 
     let header = core.page_header("Package details", "");
@@ -27,6 +36,47 @@ pub fn build(core: &Rc<UiCore>, inspection: &Rc<Inspection>) -> adw::NavigationP
 
     content.append(&summary_header(inspection));
     content.append(&verdict(inspection));
+    if inspection.compatibility.compatible
+        && let Some(assessment) = core.version_match.borrow().as_ref()
+    {
+        let badge = wrapped_label(assessment.relation.badge());
+        badge.add_css_class("heading");
+        badge.add_css_class(match assessment.relation {
+            VersionRelation::Downgrade | VersionRelation::Unknown => "warning",
+            VersionRelation::Upgrade => "success",
+            _ => "accent",
+        });
+        content.append(&badge);
+        if let Some(installed) = &assessment.installed_version {
+            let incoming = inspection.metadata.version.as_deref().unwrap_or("unknown");
+            content.append(&wrapped_label(&format!(
+                "Installed: {installed} → Incoming: {incoming}"
+            )));
+        }
+        if let Some(problem) = problem {
+            content.append(&wrapped_label(problem));
+        } else if assessment.relation == VersionRelation::Unknown {
+            content.append(&wrapped_label("Could not confirm the installed version or identity. No replacement will be attempted."));
+        }
+    }
+    if !inspection.compatibility.compatible
+        && let Some(name) = &inspection.metadata.name
+    {
+        let search = gtk::Button::with_label("Search native alternatives");
+        search.set_tooltip_text(Some(
+            "Search Flathub, AUR where available, and GitHub on demand",
+        ));
+        search.add_css_class("drop-secondary");
+        search.set_halign(gtk::Align::Start);
+        let core = Rc::downgrade(core);
+        let name = name.clone();
+        search.connect_clicked(move |_| {
+            if let Some(core) = core.upgrade() {
+                core.show_discover(&name);
+            }
+        });
+        content.append(&search);
+    }
 
     // Keep warnings visible and let even unbroken strings wrap.
     if !inspection.warnings.is_empty() {
@@ -235,6 +285,7 @@ fn metadata_rows(inspection: &Inspection) -> Vec<(&'static str, String)> {
             InstallMethod::AppImageIntegration => {
                 "Integrated for your user account — no root required".to_string()
             }
+            InstallMethod::FlatpakUser => "Install with Flatpak for the current user".into(),
             InstallMethod::Unsupported { reason } => reason.clone(),
         },
     ));
@@ -255,14 +306,25 @@ fn action_bar(core: &Rc<UiCore>, inspection: &Rc<Inspection>) -> gtk::Widget {
     let installable = inspection.compatibility.compatible
         && matches!(
             inspection.method,
-            InstallMethod::Native { .. } | InstallMethod::AppImageIntegration
+            InstallMethod::Native { .. }
+                | InstallMethod::AppImageIntegration
+                | InstallMethod::FlatpakUser
         );
-
-    let button = gtk::Button::with_label(match &inspection.method {
-        InstallMethod::AppImageIntegration => "Integrate for this user",
-        InstallMethod::Native { .. } => "Install…",
-        InstallMethod::Unsupported { .. } => "Not installable",
-    });
+    let relation = core
+        .version_match
+        .borrow()
+        .as_ref()
+        .map(|assessment| assessment.relation);
+    let installable = installable && relation != Some(VersionRelation::Unknown);
+    let label = match (relation, &inspection.method) {
+        (Some(VersionRelation::Upgrade), _) => "Upgrade…",
+        (Some(VersionRelation::Same), _) => "Reinstall…",
+        (Some(VersionRelation::Downgrade), _) => "Downgrade…",
+        (_, InstallMethod::AppImageIntegration) => "Integrate for this user",
+        (_, InstallMethod::Native { .. } | InstallMethod::FlatpakUser) => "Install…",
+        (_, InstallMethod::Unsupported { .. }) => "Not installable",
+    };
+    let button = gtk::Button::with_label(label);
     button.add_css_class("suggested-action");
     button.set_halign(gtk::Align::End);
     button.set_hexpand(true);
@@ -296,11 +358,11 @@ fn confirm_then_install(core: &Rc<UiCore>, inspection: &Rc<Inspection>) {
         return;
     }
     if !core.needs_confirmation() {
-        core.start_install();
+        core.start_install(false);
         return;
     }
 
-    let (heading, body) = match &inspection.method {
+    let (mut heading, mut body) = match &inspection.method {
         InstallMethod::Native { manager } => (
             format!("Install with {manager}?"),
             "Installing system-wide requires administrator rights. \
@@ -311,14 +373,35 @@ fn confirm_then_install(core: &Rc<UiCore>, inspection: &Rc<Inspection>) {
             "Integrate this AppImage?".to_owned(),
             "DropInstall will copy it into your account without launching it. The original file stays unchanged.",
         ),
+        InstallMethod::FlatpakUser => (
+            "Install this Flatpak for your account?".to_owned(),
+            "Flatpak will install this application in your user installation. Continue only if you trust its source.",
+        ),
         InstallMethod::Unsupported { .. } => return,
     };
+    let action = match core
+        .version_match
+        .borrow()
+        .as_ref()
+        .map(|assessment| assessment.relation)
+    {
+        Some(VersionRelation::Upgrade) => "Upgrade",
+        Some(VersionRelation::Same) => "Reinstall",
+        Some(VersionRelation::Downgrade) => "Downgrade",
+        _ => "Install",
+    };
+    if action != "Install" {
+        heading = format!("{action} this application?");
+        if action == "Downgrade" {
+            body = "This replaces the installed version with an older one. Older versions may not be able to read newer application data. Review the versions before continuing.";
+        }
+    }
     let dialog = adw::MessageDialog::builder()
         .heading(heading)
         .body(body)
         .build();
     dialog.add_response("cancel", "Cancel");
-    dialog.add_response("install", "Install");
+    dialog.add_response("install", action);
     dialog.set_response_appearance("install", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
@@ -328,7 +411,7 @@ fn confirm_then_install(core: &Rc<UiCore>, inspection: &Rc<Inspection>) {
     dialog.connect_response(None, move |_, response| {
         if response == "install" {
             if core_rc.state_current_package(&shown) {
-                core_rc.start_install();
+                core_rc.start_install(true);
             } else {
                 core_rc
                     .toast("The selected package changed. Review its details before installing.");

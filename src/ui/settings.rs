@@ -262,6 +262,63 @@ fn appimage_group(core: &Rc<UiCore>) -> adw::PreferencesGroup {
              account and leaves the original AppImage untouched.",
         )
         .build();
+    let (storage, choose) = action_row(
+        "Storage for new AppImages",
+        "Uses DropInstall’s default directory.",
+        "Choose…",
+    );
+    let display_storage = |row: &adw::ActionRow, path: Option<&std::path::Path>| {
+        let display = path.map(|path| path.display().to_string());
+        row.set_subtitle(
+            display
+                .as_deref()
+                .unwrap_or("Uses DropInstall’s default directory."),
+        );
+    };
+    display_storage(
+        &storage,
+        core.state.settings.borrow().appimage_directory.as_deref(),
+    );
+    let use_default = gtk::Button::with_label("Default");
+    use_default.set_valign(gtk::Align::Center);
+    storage.add_suffix(&use_default);
+    let weak = Rc::downgrade(core);
+    let row = storage.downgrade();
+    choose.connect_clicked(move |_| {
+        let Some(core) = weak.upgrade() else { return };
+        let dialog = gtk::FileDialog::builder()
+            .title("Choose an AppImage storage parent folder")
+            .build();
+        let weak = weak.clone();
+        let row = row.clone();
+        dialog.select_folder(
+            core.window().as_ref(),
+            None::<&gtk::gio::Cancellable>,
+            move |result| {
+                let (Some(core), Some(row), Ok(folder)) = (weak.upgrade(), row.upgrade(), result)
+                else {
+                    return;
+                };
+                let Some(path) = folder.path().filter(|path| path.is_absolute()) else {
+                    core.toast("Choose a local folder with Unix filesystem support.");
+                    return;
+                };
+                display_storage(&row, Some(&path));
+                core.state.settings.borrow_mut().appimage_directory = Some(path);
+                core.save_preferences();
+            },
+        );
+    });
+    let weak = Rc::downgrade(core);
+    let row = storage.downgrade();
+    use_default.connect_clicked(move |_| {
+        if let (Some(core), Some(row)) = (weak.upgrade(), row.upgrade()) {
+            core.state.settings.borrow_mut().appimage_directory = None;
+            display_storage(&row, None);
+            core.save_preferences();
+        }
+    });
+    group.add(&storage);
     let launcher = switch_row(
         core,
         "Create an application launcher",

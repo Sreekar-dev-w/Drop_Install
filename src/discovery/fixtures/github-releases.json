@@ -1,0 +1,47 @@
+[
+  {
+    "tag_name": "v1.0",
+    "name": "Example 1.0",
+    "draft": false,
+    "prerelease": true,
+    "assets": [
+      {
+        "name": "example-x86_64.AppImage",
+        "size": 512,
+        "state": "uploaded",
+        "browser_download_url": "https://github.com/owner/repo/releases/download/v1.0/example-x86_64.AppImage"
+      },
+      {
+        "name": "bad.deb",
+        "size": 512,
+        "state": "uploaded",
+        "browser_download_url": "https://github.com.evil.test/owner/repo/releases/download/v1.0/bad.deb"
+      },
+      {
+        "name": "oversized.deb",
+        "size": 2000000000,
+        "state": "uploaded",
+        "browser_download_url": "https://github.com/owner/repo/releases/download/v1.0/oversized.deb"
+      },
+      {
+        "name": "example-win64.exe",
+        "size": 512,
+        "state": "uploaded",
+        "browser_download_url": "https://github.com/owner/repo/releases/download/v1.0/example-win64.exe"
+      },
+      {
+        "name": "pending.rpm",
+        "size": 512,
+        "state": "starter",
+        "browser_download_url": "https://github.com/owner/repo/releases/download/v1.0/pending.rpm"
+      }
+    ]
+  },
+  {
+    "tag_name": "v2.0",
+    "name": null,
+    "draft": true,
+    "prerelease": false,
+    "assets": []
+  }
+]

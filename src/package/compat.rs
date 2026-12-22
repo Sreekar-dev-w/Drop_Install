@@ -20,7 +20,11 @@ fn generic_alternatives() -> Vec<String> {
 
 /// Decide whether `format` + `arch` can be installed on `system`.
 pub fn check(format: PackageFormat, arch: &Arch, system: &SystemInfo) -> Compatibility {
-    // 1. Architecture must match (universal arches always pass).
+    // References don't specify an architecture; Flatpak resolves the host build.
+    if format == PackageFormat::FlatpakRef {
+        return Compatibility::ok("Flatpak selects the build for this system when installed");
+    }
+    // Architecture must match (universal arches always pass on native packages).
     if let Err(reason) = architecture::compatible(&system.arch, arch) {
         let mut alternatives = generic_alternatives();
         alternatives.insert(
@@ -85,6 +89,9 @@ pub fn check(format: PackageFormat, arch: &Arch, system: &SystemInfo) -> Compati
         PackageFormat::AppImage => Compatibility::ok(
             "AppImage integrates for the current user and runs on any compatible architecture",
         ),
+        PackageFormat::FlatpakRef | PackageFormat::FlatpakBundle => {
+            Compatibility::ok("Flatpak installs for the current user on compatible systems")
+        }
     }
 }
 
@@ -102,6 +109,15 @@ pub fn install_method(
 
     match format {
         PackageFormat::AppImage => InstallMethod::AppImageIntegration,
+        PackageFormat::FlatpakRef | PackageFormat::FlatpakBundle => {
+            if crate::utils::process::which("flatpak").is_some() {
+                InstallMethod::FlatpakUser
+            } else {
+                InstallMethod::Unsupported {
+                    reason: "Flatpak is not installed on this system".into(),
+                }
+            }
+        }
         PackageFormat::Deb => {
             let apt = PackageManager::Apt;
             if system.manager_available(apt) {

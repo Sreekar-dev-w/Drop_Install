@@ -1,0 +1,15 @@
+{
+  "hits": [
+    {
+      "id": "org_kde_krita",
+      "app_id": "org.kde.krita",
+      "name": "Krita",
+      "summary": "Digital Painting, Creative Freedom",
+      "icon": "https://cdn.example.test/krita.png"
+    },
+    {"app_id": "org.example.Unknown", "name": null, "summary": null},
+    {"app_id": "org.example/../Invalid", "name": "Invalid"}
+  ],
+  "hitsPerPage": 25,
+  "totalHits": 3
+}

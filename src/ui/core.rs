@@ -14,6 +14,7 @@ use gtk::prelude::*;
 
 use crate::config::AppPaths;
 use crate::installer::{self, CancelToken, InstallEvent, InstallOutcome};
+use crate::package::version::{VersionMatch, VersionRelation};
 use crate::package::{self, InstallMethod, PackageFormat};
 use crate::storage::settings::{MIN_HEIGHT, MIN_WIDTH};
 use crate::storage::{HistoryStore, Settings, history};
@@ -126,8 +127,6 @@ pub struct UiCore {
     pub overlay: adw::ToastOverlay,
     /// Worker threads push events here (Send + Clone).
     pub sender: EventSender,
-    /// The main loop drains it (main thread only).
-    receiver: RefCell<mpsc::Receiver<UiEvent>>,
     /// Package currently shown on the details page.
     pub current: RefCell<Option<Rc<package::Inspection>>>,
     /// Cancellation handle for the running operation.
@@ -149,6 +148,12 @@ pub struct UiCore {
     forward_buttons: RefCell<Vec<gtk::glib::WeakRef<gtk::Button>>>,
     /// Home page's "Recent packages" group, for in-place refresh.
     pub recent: RefCell<Option<ui::home::RecentState>>,
+    pub(super) home_tabs: RefCell<Option<(adw::ViewStack, ui::discover_view::DiscoverView)>>,
+    inspection_generation: std::cell::Cell<u64>,
+    downloaded: RefCell<Option<tempfile::NamedTempFile>>,
+    pub(super) version_match: RefCell<Option<VersionMatch>>,
+    appimage_prepared: RefCell<Option<crate::registry::PreparedImport>>,
+    staged_package: RefCell<Option<std::sync::Arc<crate::security::staging::StagedPackage>>>,
     window: RefCell<Option<adw::ApplicationWindow>>,
     active_install: std::cell::Cell<bool>,
     handlers_busy: std::cell::Cell<bool>,
@@ -156,6 +161,46 @@ pub struct UiCore {
     /// At most one disk write is in flight; subsequent changes are coalesced.
     preferences_hold: RefCell<Option<gtk::gio::ApplicationHoldGuard>>,
     pending_preferences: RefCell<Option<Settings>>,
+}
+
+struct OutputBudget {
+    remaining: usize,
+    exhausted: bool,
+}
+
+impl OutputBudget {
+    fn forward(&mut self, event: InstallEvent) -> Option<InstallEvent> {
+        match &event {
+            InstallEvent::Finished(_) => None, // Sent only after the worker exits.
+            InstallEvent::Output { line, .. } => {
+                if self.exhausted {
+                    return None;
+                }
+                // Include a per-line charge to bound the cost of tiny lines.
+                let charge = line.len().saturating_add(128);
+                if let Some(left) = self.remaining.checked_sub(charge) {
+                    self.remaining = left;
+                    Some(event)
+                } else {
+                    self.exhausted = true;
+                    Some(InstallEvent::Warning(
+                        "Installer output limit reached; remaining command output is not shown."
+                            .into(),
+                    ))
+                }
+            }
+            _ => Some(event),
+        }
+    }
+}
+
+fn install_failure(summary: String) -> InstallOutcome {
+    InstallOutcome {
+        success: false,
+        cancelled: false,
+        exit_code: None,
+        summary,
+    }
 }
 
 impl UiCore {
@@ -192,7 +237,7 @@ impl UiCore {
             .content(&overlay)
             .build();
 
-        let (sender, receiver) = mpsc::channel();
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
 
         let core = Rc::new(Self {
             state: AppState {
@@ -204,7 +249,6 @@ impl UiCore {
             nav,
             overlay,
             sender,
-            receiver: RefCell::new(receiver),
             current: RefCell::new(None),
             cancel: RefCell::new(None),
             log: RefCell::new(None),
@@ -216,6 +260,12 @@ impl UiCore {
             back_buttons: RefCell::new(Vec::new()),
             forward_buttons: RefCell::new(Vec::new()),
             recent: RefCell::new(None),
+            home_tabs: RefCell::new(None),
+            inspection_generation: std::cell::Cell::new(0),
+            downloaded: RefCell::new(None),
+            version_match: RefCell::new(None),
+            appimage_prepared: RefCell::new(None),
+            staged_package: RefCell::new(None),
             window: RefCell::new(Some(window.clone())),
             active_install: std::cell::Cell::new(false),
             handlers_busy: std::cell::Cell::new(ensure_handlers),
@@ -269,6 +319,11 @@ impl UiCore {
             if changed {
                 core.save_preferences();
             }
+            core.inspection_generation
+                .set(core.inspection_generation.get().wrapping_add(1));
+            core.appimage_prepared.take();
+            core.staged_package.take();
+            core.downloaded.take();
             *core.window.borrow_mut() = None;
             gtk::glib::Propagation::Proceed
         });
@@ -293,14 +348,13 @@ impl UiCore {
         let home = ui::home::build(&core);
         core.push_page(&home);
 
-        // Drain worker-thread events on the main loop.
+        // The receiver wakes GLib only when a worker sends an event.
         let pump = Rc::downgrade(&core);
-        gtk::glib::timeout_add_local(std::time::Duration::from_millis(75), move || {
-            let Some(core) = pump.upgrade() else {
-                return gtk::glib::ControlFlow::Break;
-            };
-            core.drain();
-            gtk::glib::ControlFlow::Continue
+        gtk::glib::spawn_future_local(async move {
+            while let Some(event) = receiver.recv().await {
+                let Some(core) = pump.upgrade() else { break };
+                core.handle(event);
+            }
         });
 
         core
@@ -515,36 +569,102 @@ impl UiCore {
     // --- inspection --------------------------------------------------------
 
     /// Inspect a package file in the background and navigate on completion.
-    pub fn open_path(&self, path: PathBuf) {
+    pub fn open_path(self: &Rc<Self>, path: PathBuf) {
+        self.inspect_path(path, None);
+    }
+
+    pub fn open_download(self: &Rc<Self>, download: tempfile::NamedTempFile) {
+        self.inspect_path(download.path().to_owned(), Some(download));
+    }
+
+    pub(super) fn show_discover(&self, term: &str) {
+        if self.active_install.get() {
+            return;
+        }
+        self.goto_home();
+        if let Some((tabs, view)) = self.home_tabs.borrow().as_ref() {
+            tabs.set_visible_child_name("discover");
+            view.search(term);
+        }
+    }
+
+    fn inspect_path(self: &Rc<Self>, path: PathBuf, download: Option<tempfile::NamedTempFile>) {
+        let Some(app) = self.window().and_then(|window| window.application()) else {
+            return;
+        };
         if self.active_install.get() {
             self.toast("Finish the current operation before opening another package.");
             return;
         }
         self.goto_home();
+        self.current.take();
+        self.version_match.take();
+        self.appimage_prepared.take();
+        self.staged_package.take();
+        self.downloaded.take();
+        if let Some((tabs, _)) = self.home_tabs.borrow().as_ref() {
+            tabs.set_visible_child_name("install");
+        }
         self.show_loading("Inspecting package", &path.display().to_string());
         let system = self.state.system.clone();
-        let sender = self.sender.clone();
-        std::thread::spawn(move || {
-            let result = package::inspect(&path, &system).map_err(|e| e.to_string());
-            let _ = sender.send(UiEvent::Inspected(Box::new(result)));
+        let generation = self.inspection_generation.get().wrapping_add(1);
+        self.inspection_generation.set(generation);
+        let paths = self.state.paths.clone();
+        let hold = app.hold();
+        let task = gtk::gio::spawn_blocking(move || {
+            let result = package::inspect(&path, &system)
+                .map(|inspection| ui::review::prepare(inspection, &paths, &system))
+                .map_err(|e| e.to_string());
+            UiEvent::Inspected {
+                generation,
+                result: Box::new(result),
+                download,
+            }
+        });
+        let core = self.clone();
+        gtk::glib::spawn_future_local(async move {
+            let _hold = hold;
+            let event = task.await.unwrap_or_else(|_| UiEvent::Inspected {
+                generation,
+                result: Box::new(Err("Inspection stopped unexpectedly.".into())),
+                download: None,
+            });
+            core.handle(event);
         });
     }
 
     // --- installation ------------------------------------------------------
 
     /// Begin installing the package currently shown in the UI.
-    pub fn start_install(self: &Rc<Self>) {
+    pub fn start_install(self: &Rc<Self>, confirmed: bool) {
         let Some(inspection) = self.current.borrow().clone() else {
             return;
         };
+        let Some(assessment) = self.version_match.borrow().clone() else {
+            return;
+        };
+        if assessment.relation == VersionRelation::Unknown
+            || !inspection.compatibility.compatible
+            || (!confirmed && self.needs_confirmation())
+        {
+            self.toast("Review the package and installed version before proceeding.");
+            return;
+        }
         if self.active_install.replace(true) {
             self.toast("An operation is already running.");
             return;
         }
 
         match inspection.format {
-            PackageFormat::AppImage => self.integrate_appimage(inspection),
-            _ => self.install_native(inspection),
+            PackageFormat::AppImage => self.integrate_appimage(inspection, confirmed),
+            _ => {
+                let Some(staged) = self.staged_package.borrow().clone() else {
+                    self.active_install.set(false);
+                    self.toast("Open the package again to review its staged contents.");
+                    return;
+                };
+                self.install_native(inspection, assessment, staged);
+            }
         }
     }
 
@@ -559,6 +679,23 @@ impl UiCore {
     pub fn needs_confirmation(&self) -> bool {
         let settings = self.state.settings.borrow();
         settings.confirm_all_installs
+            || self
+                .current
+                .borrow()
+                .as_ref()
+                .is_some_and(|value| matches!(value.method, InstallMethod::FlatpakUser))
+            || self
+                .version_match
+                .borrow()
+                .as_ref()
+                .is_some_and(|assessment| {
+                    matches!(
+                        assessment.relation,
+                        VersionRelation::Upgrade
+                            | VersionRelation::Same
+                            | VersionRelation::Downgrade
+                    )
+                })
             || (settings.confirm_privileged
                 && matches!(
                     self.current.borrow().as_ref().map(|i| &i.method),
@@ -566,7 +703,12 @@ impl UiCore {
                 ))
     }
 
-    fn install_native(self: &Rc<Self>, inspection: Rc<package::Inspection>) {
+    fn install_native(
+        self: &Rc<Self>,
+        inspection: Rc<package::Inspection>,
+        assessment: VersionMatch,
+        staged: std::sync::Arc<crate::security::staging::StagedPackage>,
+    ) {
         let system = self.state.system.clone();
         let sender = self.sender.clone();
         let cancel = CancelToken::new();
@@ -574,159 +716,100 @@ impl UiCore {
         *self.cancellable.borrow_mut() = true;
 
         ui::progress::push(self, &inspection);
-        let inspection = (*inspection).clone();
-
         std::thread::spawn(move || {
             let _ = sender.send(UiEvent::InstallVerification(
                 "Checking package compatibility…",
             ));
-            let spec = match installer::resolve_spec(&inspection, &system) {
-                Ok(spec) => spec,
-                Err(e) => {
-                    let _ = sender.send(UiEvent::Install(InstallEvent::Finished(InstallOutcome {
-                        success: false,
-                        cancelled: false,
-                        exit_code: None,
-                        summary: e.to_string(),
-                    })));
+            let prepare = || {
+                if ui::review::classify(&staged.inspection) != assessment {
+                    return Err("The installed version changed or could not be confirmed. Open the package again.".into());
+                }
+                let spec = installer::resolve_reviewed_spec(
+                    &staged.inspection,
+                    &system,
+                    assessment.relation,
+                )
+                .map_err(|error| error.to_string())?;
+                Ok(spec)
+            };
+            let spec = match prepare() {
+                Ok(operation) => operation,
+                Err(message) => {
+                    let _ = sender.send(UiEvent::Install(InstallEvent::Finished(install_failure(
+                        message,
+                    ))));
                     return;
                 }
             };
             let (tx, rx) = mpsc::channel();
             let handle = std::thread::spawn(move || installer::execute(&spec, &cancel, tx));
+            let mut budget = OutputBudget {
+                remaining: 2 * 1024 * 1024,
+                exhausted: false,
+            };
             for event in rx {
-                if sender.send(UiEvent::Install(event)).is_err() {
-                    break; // UI is gone
+                if let Some(event) = budget.forward(event) {
+                    let _ = sender.send(UiEvent::Install(event));
                 }
             }
-            let _ = handle.join();
+            let outcome = handle.join().unwrap_or_else(|_| {
+                install_failure("Installation worker stopped unexpectedly.".into())
+            });
+            drop(staged);
+            let _ = sender.send(UiEvent::Install(InstallEvent::Finished(outcome)));
         });
     }
 
-    fn integrate_appimage(self: &Rc<Self>, inspection: Rc<package::Inspection>) {
+    fn integrate_appimage(self: &Rc<Self>, inspection: Rc<package::Inspection>, confirmed: bool) {
+        let Some(prepared) = self.appimage_prepared.take() else {
+            self.active_install.set(false);
+            self.toast("Open the AppImage again to review the current installed version.");
+            return;
+        };
         let sender = self.sender.clone();
         let paths = self.state.paths.clone();
-        let system = self.state.system.clone();
         let preferences = self.state.settings.borrow().clone();
         *self.cancellable.borrow_mut() = false;
         *self.cancel.borrow_mut() = None;
-
         ui::progress::push(self, &inspection);
-        let inspection = (*inspection).clone();
-
         std::thread::spawn(move || {
-            use crate::integration::appimage::{
-                IconPayload, InstallRequest, IntegrationOptions, install_with_options,
-            };
-            use crate::package::appimage as image;
-
-            let push = |event: InstallEvent| {
-                let _ = sender.send(UiEvent::Install(event));
-            };
-            let refuse = |summary| {
-                push(InstallEvent::Finished(InstallOutcome {
-                    success: false,
-                    cancelled: false,
-                    exit_code: None,
-                    summary,
-                }));
-            };
-
             let _ = sender.send(UiEvent::InstallVerification(
-                "Rechecking AppImage format and architecture…",
+                "Checking the managed AppImage registry…",
             ));
-            let inspection = match package::inspect(&inspection.path, &system) {
-                Ok(fresh)
-                    if fresh.format == PackageFormat::AppImage
-                        && fresh.compatibility.compatible
-                        && fresh.arch == inspection.arch
-                        && fresh.size == inspection.size
-                        && fresh.metadata.name == inspection.metadata.name
-                        && fresh.metadata.version == inspection.metadata.version =>
-                {
-                    fresh
-                }
-                Ok(_) => {
-                    refuse("The AppImage changed or is no longer compatible. Open it again before installing.".into());
-                    return;
-                }
-                Err(error) => {
-                    refuse(format!("Cannot verify the AppImage: {error}"));
-                    return;
-                }
-            };
-            let details = match inspection.appimage.as_ref() {
-                Some(details) => details,
-                None => {
-                    push(InstallEvent::Finished(InstallOutcome {
-                        success: false,
-                        cancelled: false,
-                        exit_code: None,
-                        summary: "AppImage details unavailable".into(),
-                    }));
-                    return;
-                }
-            };
-
-            let icon = if preferences.appimage_launcher && preferences.appimage_icon {
-                push(InstallEvent::Step("Reading embedded icon…".into()));
-                details.icon.as_ref().and_then(|info| {
-                    image::read_member(&inspection.path, details.squashfs_offset, &info.member)
-                        .ok()
-                        .map(|bytes| IconPayload {
-                            bytes,
-                            kind: info.kind,
-                            size: info.width,
-                        })
-                })
-            } else {
-                None
-            };
-
-            let name = inspection
-                .metadata
-                .name
-                .clone()
-                .unwrap_or_else(|| inspection.file_name.clone());
-            let request = InstallRequest {
-                source: &inspection.path,
-                name,
-                comment: inspection.metadata.description.clone(),
-                categories: inspection
-                    .metadata
-                    .extra
-                    .iter()
-                    .find(|(k, _)| k == "Categories")
-                    .map(|(_, v)| v.clone()),
-                terminal: false,
-                icon,
-            };
-
-            push(InstallEvent::Step("Copying application…".into()));
-            let options = IntegrationOptions {
+            let options = crate::registry::ImportOptions {
+                storage_dir: preferences.appimage_directory,
                 launcher: preferences.appimage_launcher,
-                refresh_caches: preferences.appimage_refresh,
+                icon: preferences.appimage_icon,
+                replace: confirmed,
             };
-            let outcome = match install_with_options(&paths, &request, options) {
-                Ok(record) => InstallOutcome {
-                    success: true,
-                    cancelled: false,
-                    exit_code: Some(0),
-                    summary: format!(
-                        "“{}” integrated for this user ({})",
-                        record.name,
-                        crate::utils::filesystem::human_size(record.size)
-                    ),
-                },
-                Err(e) => InstallOutcome {
-                    success: false,
-                    cancelled: false,
-                    exit_code: None,
-                    summary: e.to_string(),
-                },
+            let outcome = match crate::registry::commit(&paths, prepared, options) {
+                Ok(record) => {
+                    if preferences.appimage_refresh && record.desktop_file.is_some() {
+                        crate::integration::mime::refresh_desktop_database(&paths);
+                    }
+                    InstallOutcome {
+                        success: true,
+                        cancelled: false,
+                        exit_code: Some(0),
+                        summary: format!("“{}” is managed by DropInstall.", record.name),
+                    }
+                }
+                Err(error) => install_failure(error.to_string()),
             };
-            push(InstallEvent::Finished(outcome));
+            let _ = sender.send(UiEvent::Install(InstallEvent::Finished(outcome)));
         });
+    }
+
+    pub(super) fn begin_management(&self) -> bool {
+        if self.active_install.replace(true) {
+            self.toast("Finish the current operation first.");
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn end_management(&self) {
+        self.active_install.set(false);
     }
 
     /// Cancel the running operation, if it is cancellable.
@@ -743,32 +826,37 @@ impl UiCore {
 
     // --- event pump --------------------------------------------------------
 
-    fn drain(self: &Rc<Self>) {
-        loop {
-            let event = match self.receiver.borrow().try_recv() {
-                Ok(event) => event,
-                Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
-            };
-            self.handle(event);
-        }
-    }
-
     fn handle(self: &Rc<Self>, event: UiEvent) {
         match event {
-            UiEvent::Inspected(result) => match *result {
-                Ok(inspection) => {
-                    self.finish_loading();
-                    let inspection = Rc::new(inspection);
-                    *self.current.borrow_mut() = Some(inspection.clone());
-                    let page = ui::details::build(self, &inspection);
-                    self.push_page(&page);
+            UiEvent::Inspected {
+                generation,
+                result,
+                download,
+            } => {
+                if generation != self.inspection_generation.get()
+                    || self.visible_tag().as_deref() != Some("loading")
+                {
+                    return;
                 }
-                Err(message) => {
-                    self.finish_loading();
-                    self.toast(&format!("Cannot open package: {message}"));
+                self.finish_loading();
+                match *result {
+                    Ok(review) => {
+                        let inspection = Rc::new(review.inspection);
+                        *self.downloaded.borrow_mut() = download;
+                        *self.current.borrow_mut() = Some(inspection.clone());
+                        *self.version_match.borrow_mut() = Some(review.version);
+                        *self.appimage_prepared.borrow_mut() = review.appimage;
+                        *self.staged_package.borrow_mut() = review.staged.map(std::sync::Arc::new);
+                        let page = ui::details::build_reviewed(
+                            self,
+                            &inspection,
+                            review.problem.as_deref(),
+                        );
+                        self.push_page(&page);
+                    }
+                    Err(message) => self.toast(&format!("Cannot open package: {message}")),
                 }
-            },
+            }
             UiEvent::Notice(message) => self.toast(&message),
             UiEvent::StartupHandlersReady => self.handlers_busy.set(false),
             UiEvent::HandlersChanged(result) => {
@@ -869,6 +957,7 @@ impl UiCore {
             let method = match &inspection.method {
                 InstallMethod::Native { manager } => manager.clone(),
                 InstallMethod::AppImageIntegration => "AppImage integration".to_string(),
+                InstallMethod::FlatpakUser => "Flatpak (user)".to_string(),
                 InstallMethod::Unsupported { reason } => reason.clone(),
             };
             let entry = history::entry(
@@ -1018,5 +1107,35 @@ impl UiCore {
     /// Format a byte count for display.
     pub fn size_label(bytes: u64) -> String {
         crate::utils::filesystem::human_size(bytes)
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    #[test]
+    fn installer_output_budget_warns_once_and_keeps_lifecycle_events() {
+        let output = || InstallEvent::Output {
+            stderr: false,
+            line: "hello".into(),
+        };
+        let mut budget = OutputBudget {
+            remaining: 133,
+            exhausted: false,
+        };
+        assert!(matches!(
+            budget.forward(output()),
+            Some(InstallEvent::Output { .. })
+        ));
+        assert!(matches!(
+            budget.forward(output()),
+            Some(InstallEvent::Warning(_))
+        ));
+        assert!(budget.forward(output()).is_none());
+        assert!(matches!(
+            budget.forward(InstallEvent::Step("done".into())),
+            Some(InstallEvent::Step(_))
+        ));
     }
 }

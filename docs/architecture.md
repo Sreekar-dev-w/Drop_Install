@@ -78,7 +78,7 @@ security::validation::validate_package_file   (canonicalise, regular,
    ▼
 package::detector::detect_format              (magic bytes only)
    ▼
-deb::parse | rpm::parse | arch::parse | appimage::parse
+Deb | RPM | Arch | AppImage | Flatpak parsers
    │        (bounded reads, no extraction to disk, no execution)
    ▼
 package::compat::check  ──► Compatibility { compatible, reason, alternatives }
@@ -88,15 +88,33 @@ package::compat::install_method ──► InstallMethod { Native | AppImageInteg
 Inspection  ──►  UI (details page)  ──►  user confirms
    │
    ▼
-installer::resolve_spec  ──►  CommandSpec { program, args, privileged }
+Private staging and fresh inspection ──► registry commit or CommandSpec
    │
    ▼
-installer::execute  ──►  pkexec <manager> …   (argv arrays, process group)
+installer::execute  ──►  pkexec <manager> … or flatpak --user   (argv arrays)
    │                        │
    │                        └── InstallEvent::{Step, Output, Warning, Finished}
    ▼
 storage::history  +  completion page
 ```
+
+## Application management in v0.2
+
+- `package::version` compares native versions using distro commands and
+  distinguishes an absent package from an inconclusive query. The GUI
+  rechecks the result against the staged package immediately before handoff.
+- `package::flatpak` validates references and the supported OSTree bundle
+  subset without invoking Flatpak. The installer separately stages the
+  approved bytes and uses user-scope Flatpak commands. `installer::inventory`
+  shares user Flatpak inventory between GUI and CLI.
+- `registry` owns recent managed AppImages. It stages and inspects files,
+  records SHA-256 and paths in restricted JSON, and serializes mutations
+  with a filesystem lock. Replacement swaps the binary at a stable path;
+  recovery uses the recorded transaction intent. Rollback consumes the one
+  retained previous version. Legacy integrations are not migrated in place.
+- `discovery` provides request-scoped HTTPS clients and bounded downloads.
+  The completion of a download opens the same inspection workflow as a
+  local package; repository candidates never trigger installations.
 
 ## UI model
 
@@ -106,12 +124,17 @@ state and workers never touch GTK.
 * `UiCore` is an `Rc` owned by the main thread. It holds the
   `NavigationView`, the `ToastOverlay`, the current `Inspection`, the
   cancellation token, and the live widgets of the progress page.
-* Workers get an `mpsc::Sender<UiEvent>` (`EventSender`) — `Send +
-  Clone`, no `Rc` involved.
-* A `glib::timeout_add_local` tick every 75 ms drains the receiver and
-  dispatches `UiEvent::{Inspected, Install, Notice}` on the main loop.
-* Pages are plain builder functions taking `&Rc<UiCore>` and returning
-  an `adw::NavigationPage`. They never spawn threads or do I/O.
+* Workers hold a Tokio `UnboundedSender<UiEvent>`. A GLib-local sibling
+  task awaits the receiver and wakes only on sends. No repeating GLib
+  timer polls for worker events.
+* The root navigation page wraps an `AdwViewStack` with Install File,
+  Installed Apps, and Discover. `AdwViewSwitcherTitle` and the narrow
+  `AdwViewSwitcherBar` share the stack; the existing `AdwNavigationView`
+  still owns Details, progress, completion, history, and preferences.
+* Installed Apps queries on first activation and on explicit refresh or
+  action. Discover starts a cancellable worker and a private Tokio
+  runtime only for a query, preview, or download. GTK callbacks never
+  wait for those operations.
 
 ### Second-instance handling
 
@@ -128,7 +151,7 @@ a file named `-weird.deb`.
 
 1. Only the main thread may construct or mutate GTK objects.
 2. Only worker threads may block on I/O or process execution.
-3. Cross the boundary with `mpsc::Sender` (→ UI) and plain owned data
+3. Cross the boundary with a channel (→ UI) and plain owned data
    (`PathBuf`, `String`, `Inspection`) — never with `Rc` or `RefCell`.
 4. Cancellation is a `CancelToken` (`Arc`-backed, `Send + Sync`)
    polled by the process wait loop; it signals the child's **process

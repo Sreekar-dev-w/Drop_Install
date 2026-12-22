@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use super::{InspectError, PackageFormat, appimage, arch};
+use super::{InspectError, PackageFormat, appimage, arch, flatpak};
 use crate::security::validation::{ValidatedFile, read_prefix};
 
 /// Number of leading bytes used for magic sniffing.
@@ -19,6 +19,15 @@ pub fn detect_format(file: &ValidatedFile) -> Result<PackageFormat, InspectError
         path: file.path.clone(),
         source,
     })?;
+
+    // Flatpak references have a text header; an OSTree Flatpak bundle begins
+    // with its magic dictionary entry. Both undergo parsing in `inspect`.
+    if flatpak::looks_like_ref(&head) {
+        return Ok(PackageFormat::FlatpakRef);
+    }
+    if flatpak::looks_like_bundle(&head) {
+        return Ok(PackageFormat::FlatpakBundle);
+    }
 
     // 1. Debian: ar archive.
     if head.starts_with(b"!<arch>\n") {
@@ -67,7 +76,7 @@ pub fn detect_format(file: &ValidatedFile) -> Result<PackageFormat, InspectError
 
     Err(InspectError::Unsupported(
         "file signature does not match any supported package format \
-         (expected .deb, .rpm, .AppImage or .pkg.tar.zst)"
+         (expected .deb, .rpm, .AppImage, .pkg.tar.zst, .flatpakref or .flatpak)"
             .into(),
     ))
 }

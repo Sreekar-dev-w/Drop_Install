@@ -1,0 +1,26 @@
+{
+  "version": 5,
+  "type": "search",
+  "resultcount": 2,
+  "results": [
+    {
+      "Name": "example-editor-bin",
+      "PackageBase": "example-editor",
+      "Version": "1.2.3-1",
+      "Description": "A community package",
+      "Maintainer": null,
+      "NumVotes": 17,
+      "OutOfDate": 1710000000,
+      "URLPath": "/cgit/aur.git/snapshot/example-editor.tar.gz"
+    },
+    {
+      "Name": "example-unsafe",
+      "PackageBase": "../untrusted",
+      "Version": "1.0-1",
+      "Description": null,
+      "Maintainer": null,
+      "NumVotes": 0,
+      "OutOfDate": null
+    }
+  ]
+}

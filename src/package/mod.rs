@@ -1,5 +1,5 @@
 //! Package inspection engine: format detection, metadata extraction and
-//! compatibility analysis for `.deb`, `.rpm`, `.AppImage` and Arch packages.
+//! compatibility analysis for `.deb`, `.rpm`, `.AppImage`, Arch and Flatpak packages.
 //!
 //! Everything in this module is **read-only**: no package scripts are ever
 //! executed, no archives are extracted to disk, and every parser operates
@@ -10,8 +10,10 @@ pub mod arch;
 pub mod compat;
 pub mod deb;
 pub mod detector;
+pub mod flatpak;
 pub mod metadata;
 pub mod rpm;
+pub mod version;
 
 use std::fmt;
 use std::fs::File;
@@ -31,6 +33,8 @@ pub enum PackageFormat {
     Rpm,
     AppImage,
     Arch,
+    FlatpakRef,
+    FlatpakBundle,
 }
 
 impl PackageFormat {
@@ -40,6 +44,8 @@ impl PackageFormat {
             PackageFormat::Rpm => "RPM package",
             PackageFormat::AppImage => "AppImage",
             PackageFormat::Arch => "Arch package",
+            PackageFormat::FlatpakRef => "Flatpak reference",
+            PackageFormat::FlatpakBundle => "Flatpak bundle",
         }
     }
 
@@ -50,6 +56,8 @@ impl PackageFormat {
             PackageFormat::Rpm => ".rpm",
             PackageFormat::AppImage => ".AppImage",
             PackageFormat::Arch => ".pkg.tar.zst",
+            PackageFormat::FlatpakRef => ".flatpakref",
+            PackageFormat::FlatpakBundle => ".flatpak",
         }
     }
 }
@@ -100,7 +108,7 @@ impl Compression {
 
 /// Metadata extracted from a package. `None` means *unavailable* — the UI
 /// must show it as such and never invent a value.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackageMetadata {
     pub name: Option<String>,
     pub version: Option<String>,
@@ -178,6 +186,8 @@ pub enum InstallMethod {
     Native { manager: String },
     /// User-local AppImage integration (no root required).
     AppImageIntegration,
+    /// Unprivileged installation into the current user's Flatpak installation.
+    FlatpakUser,
     /// No safe installation path exists.
     Unsupported { reason: String },
 }
@@ -245,6 +255,10 @@ pub fn inspect(path: &Path, system: &SystemInfo) -> Result<Inspection, InspectEr
             PackageFormat::Deb => (deb::parse(&file.path)?.into_metadata(), None),
             PackageFormat::Rpm => (rpm::parse(&file.path)?.into_metadata(), None),
             PackageFormat::Arch => (arch::parse(&file.path)?.into_metadata(), None),
+            PackageFormat::FlatpakRef | PackageFormat::FlatpakBundle => (
+                flatpak::read(&file.path, format)?.into_metadata(&mut warnings),
+                None,
+            ),
             PackageFormat::AppImage => {
                 let details = appimage::inspect(&file.path, &mut warnings)?;
                 let meta = details.to_metadata(&file);
@@ -264,6 +278,9 @@ pub fn inspect(path: &Path, system: &SystemInfo) -> Result<Inspection, InspectEr
                 PackageFormat::Deb => crate::system::architecture::from_debian(raw),
                 PackageFormat::Rpm => crate::system::architecture::from_rpm(raw),
                 PackageFormat::Arch => crate::system::architecture::from_pacman(raw),
+                PackageFormat::FlatpakRef | PackageFormat::FlatpakBundle => {
+                    flatpak::architecture(raw)
+                }
                 PackageFormat::AppImage => {
                     crate::system::architecture::Arch::Other(raw.to_string())
                 }

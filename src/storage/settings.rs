@@ -83,6 +83,8 @@ pub struct Settings {
     pub appimage_launcher: bool,
     pub appimage_icon: bool,
     pub appimage_refresh: bool,
+    /// Optional parent directory for new managed AppImages.
+    pub appimage_directory: Option<PathBuf>,
     /// Appearance.
     ///
     /// An unrecognised value in the file (hand-edited, or written by a
@@ -139,6 +141,7 @@ impl Default for Settings {
             appimage_launcher: true,
             appimage_icon: true,
             appimage_refresh: true,
+            appimage_directory: None,
             theme: ThemeMode::System,
             offer_mime_registration: true,
             confirm_privileged: true,
@@ -235,6 +238,13 @@ impl Settings {
     /// Clamp values that could cause harm if edited by hand.
     fn sanitised(mut self) -> Self {
         self.schema_version = CURRENT_SCHEMA;
+        if self
+            .appimage_directory
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            self.appimage_directory = None;
+        }
         self.window_width = self.window_width.clamp(MIN_WIDTH, 4096);
         self.window_height = self.window_height.clamp(MIN_HEIGHT, 4096);
         self.history_limit = self.history_limit.clamp(10, 10_000);

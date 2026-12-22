@@ -3,4 +3,5 @@
 
 pub mod archive;
 pub mod path_safety;
+pub mod staging;
 pub mod validation;

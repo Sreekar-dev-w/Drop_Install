@@ -12,8 +12,9 @@ use clap::Parser;
 #[command(
     name = "dropinstall",
     version,
-    about = "DropInstall — inspect and install .deb, .rpm, .AppImage and Arch packages",
-    long_about = None
+    about = "DropInstall — inspect and manage .deb, .rpm, .AppImage, Arch and Flatpak packages",
+    long_about = None,
+    group(clap::ArgGroup::new("command").args(["print_system", "inspect", "list_installed", "rollback", "uninstall"]))
 )]
 pub struct Arguments {
     /// Package files to open (supplied by the desktop environment when a
@@ -29,6 +30,18 @@ pub struct Arguments {
     /// (no GUI). Useful for scripting and for automated tests.
     #[arg(long)]
     pub inspect: bool,
+
+    /// Print on-demand user application inventory as JSON, then exit.
+    #[arg(long, conflicts_with = "files")]
+    pub list_installed: bool,
+
+    /// Restore the retained previous managed AppImage version.
+    #[arg(long, value_name = "APP_ID", conflicts_with = "files")]
+    pub rollback: Option<String>,
+
+    /// Remove a managed AppImage or user Flatpak (use flatpak:APP_ID for Flatpak).
+    #[arg(long, value_name = "APP_ID", conflicts_with = "files")]
+    pub uninstall: Option<String>,
 }
 
 impl Arguments {

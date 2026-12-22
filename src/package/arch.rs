@@ -5,6 +5,7 @@
 //! scripts (`.install`) are never executed, and the pacman database is never
 //! touched directly.
 
+use std::io::Read;
 use std::path::Path;
 
 use super::{Compression, InspectError, PackageMetadata};
@@ -82,6 +83,56 @@ fn probe_pkginfo(path: &Path, compression: Compression) -> Result<bool, InspectE
     }
 }
 
+/// Verify the private handoff archive through EOF. The fast metadata probe
+/// used for inspection cannot establish that a later header will not change
+/// the package identity seen by libalpm.
+pub(crate) fn verify_for_install(path: &Path) -> Result<(), InspectError> {
+    use crate::security::path_safety::safe_join;
+    use crate::security::validation::limits::MAX_PACKAGE_BYTES;
+    const MAX_HEADERS: usize = 1_000_000;
+    let failure = |e: std::io::Error| InspectError::malformed("arch", e.to_string());
+    let head = super::prefix(path, 16)?;
+    let compression = Compression::from_magic(&head).unwrap_or(Compression::None);
+    let file = super::open_read(path)?;
+    let input: Box<dyn Read> = match compression {
+        Compression::Gzip => Box::new(flate2::read::MultiGzDecoder::new(file)),
+        Compression::Xz => Box::new(liblzma::read::XzDecoder::new_multi_decoder(file)),
+        Compression::Bzip2 => Box::new(bzip2::read::MultiBzDecoder::new(file)),
+        _ => super::decompressor(compression, Box::new(file))?,
+    };
+    let mut archive = tar::Archive::new(input.take(MAX_PACKAGE_BYTES + 1));
+    archive.set_ignore_zeros(true);
+    let mut found = false;
+    for (index, entry) in archive.entries().map_err(failure)?.enumerate() {
+        if index >= MAX_HEADERS {
+            return Err(InspectError::malformed("arch", "too many package entries"));
+        }
+        let entry = entry.map_err(failure)?;
+        let raw = entry.path().map_err(failure)?;
+        let name = safe_join(Path::new(""), &raw)
+            .map_err(|_| InspectError::malformed("arch", "unsafe package member path"))?;
+        if PKGINFO_NAMES
+            .iter()
+            .any(|candidate| name == Path::new(candidate))
+        {
+            if found || name != Path::new(".PKGINFO") || !entry.header().entry_type().is_file() {
+                return Err(InspectError::malformed(
+                    "arch",
+                    "ambiguous .PKGINFO metadata",
+                ));
+            }
+            found = true;
+        }
+    }
+    if !found || archive.into_inner().limit() <= 1 {
+        return Err(InspectError::malformed(
+            "arch",
+            "missing metadata or package exceeds validation limit",
+        ));
+    }
+    Ok(())
+}
+
 /// Parse an Arch package file.
 pub fn parse(path: &Path) -> Result<ArchPkgInfo, InspectError> {
     let head = super::prefix(path, 16)?;
@@ -140,6 +191,24 @@ mod tests {
     use super::*;
     use crate::test_fixtures::{arch_pkg_with_pkginfo, write_temp};
     use tempfile::tempdir;
+
+    #[test]
+    fn handoff_rejects_repeated_metadata_members() {
+        let dir = tempdir().unwrap();
+        let data = b"pkgname = example\npkgver = 1.0-1\narch = any\n";
+        for copies in [1, 2] {
+            let mut tar = tar::Builder::new(Vec::new());
+            for _ in 0..copies {
+                let mut header = tar::Header::new_gnu();
+                header.set_mode(0o644);
+                header.set_size(data.len() as u64);
+                header.set_cksum();
+                tar.append_data(&mut header, ".PKGINFO", &data[..]).unwrap();
+            }
+            let path = write_temp(&dir, "example.pkg.tar", &tar.into_inner().unwrap());
+            assert_eq!(verify_for_install(&path).is_ok(), copies == 1);
+        }
+    }
 
     #[test]
     fn parses_valid_arch_package() {
