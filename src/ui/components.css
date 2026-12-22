@@ -1,0 +1,89 @@
+/* DropInstall components. Colors are supplied by the active palette or
+ * the native Adwaita scheme. Keep compositor decorations in Adwaita. */
+headerbar button.flat,
+.dropinstall-home-action {
+  border-radius: 10px;
+}
+
+button.suggested-action,
+button.destructive-action,
+button.drop-secondary,
+button.drop-success,
+button.drop-warning {
+  border-radius: 12px;
+}
+
+button.drop-secondary:not(:disabled) {
+  color: @accent_color;
+}
+
+button.drop-success:not(:disabled) {
+  background: @success_bg_color;
+  color: @success_fg_color;
+}
+
+button.drop-warning:not(:disabled) {
+  background: @warning_bg_color;
+  color: @warning_fg_color;
+}
+
+.drop-result-success .icon { color: @success_color; }
+.drop-result-failure .icon { color: @error_color; }
+
+.dropinstall-drop-zone,
+.dropinstall-details-summary,
+.dropinstall-system-summary {
+  background-color: @card_bg_color;
+  color: @card_fg_color;
+  border: 1px solid alpha(currentColor, 0.15);
+  border-radius: 18px;
+  padding: 20px;
+}
+
+.dropinstall-drop-zone {
+  padding: 28px 20px;
+}
+
+.dropinstall-drop-zone:drop(active) {
+  border-color: @accent_color;
+  background-color: mix(@card_bg_color, @accent_bg_color, 0.14);
+}
+
+.dropinstall-drop-icon {
+  color: @accent_color;
+  background-color: alpha(@accent_bg_color, 0.15);
+  border-radius: 18px;
+  padding: 12px;
+  margin-bottom: 3px;
+}
+
+.dropinstall-browse-button {
+  padding: 8px 20px;
+}
+
+.dropinstall-system-summary {
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.dropinstall-history-badge {
+  border-radius: 8px;
+  padding: 2px 6px;
+}
+
+.drop-compact .dropinstall-drop-zone {
+  padding: 18px 14px;
+}
+
+.drop-compact .dropinstall-details-summary,
+.drop-compact .dropinstall-system-summary {
+  padding: 10px;
+}
+
+.drop-compact headerbar {
+  min-height: 40px;
+}
+
+.drop-compact preferencespage preferencesgroup {
+  margin-bottom: 6px;
+}

@@ -1,0 +1,19 @@
+#!/usr/bin/make -f
+export CARGO_HOME = $(CURDIR)/debian/cargo-home
+export DH_VERBOSE = 1
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release --frozen
+
+override_dh_auto_test:
+	cargo test --frozen --all-targets
+
+override_dh_auto_install:
+	make DESTDIR=$(CURDIR)/debian/dropinstall PREFIX=/usr install
+
+override_dh_auto_clean:
+	cargo clean
+	rm -rf debian/cargo-home

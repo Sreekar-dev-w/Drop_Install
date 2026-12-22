@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DropInstall
+GenericName=Package Installer
+Comment=Safely inspect and install .deb, .rpm, .AppImage and Arch packages
+Exec=dropinstall %F
+Icon=io.github.dropinstall.DropInstall
+Terminal=false
+StartupNotify=true
+Categories=System;
+MimeType=application/vnd.debian.binary-package;application/x-rpm;application/vnd.appimage;application/x-archpkg;
+Keywords=deb;rpm;appimage;pacman;package;installer;archive;
+StartupWMClass=io.github.dropinstall.DropInstall

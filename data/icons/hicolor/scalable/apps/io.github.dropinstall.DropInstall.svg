@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a86e8"/>
+      <stop offset="1" stop-color="#2f5fbf"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Backdrop -->
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+
+  <!-- Open package box -->
+  <path d="M64 62 L34 76 L34 100 L64 114 L94 100 L94 76 Z"
+        fill="#ffffff" fill-opacity="0.94"/>
+  <path d="M64 62 L34 76 L64 90 L94 76 Z" fill="#dfe8fb"/>
+  <path d="M64 90 L64 114 L94 100 L94 76 Z" fill="#c3d4f4"/>
+
+  <!-- Download arrow -->
+  <path d="M64 18 L64 54 M50 41 L64 55 L78 41"
+        fill="none" stroke="#ffffff" stroke-width="9"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

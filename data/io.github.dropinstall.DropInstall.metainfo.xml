@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.dropinstall.DropInstall</id>
+  <name>DropInstall</name>
+  <summary>Inspect and install .deb, .rpm, .AppImage and Arch packages</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.dropinstall">
+    <name>DropInstall contributors</name>
+  </developer>
+  <description>
+    <p>
+      DropInstall is a native GTK application that lets you double-click,
+      drag and drop, or pick a package file and see exactly what is inside
+      it before anything is installed.
+    </p>
+    <p>
+      Packages are identified by their content, never by their file
+      extension. Inspection reads metadata only: no install scripts run,
+      no archive is extracted to disk, and nothing is executed.
+    </p>
+    <p>
+      On Debian and Ubuntu families DropInstall installs through APT, on
+      Fedora and RHEL through DNF, on openSUSE through Zypper and on Arch
+      and CachyOS through pacman. AppImages are integrated into your own
+      user account — an application launcher, icon and file association
+      without administrator rights.
+    </p>
+    <p>
+      Packages that cannot be installed on the current distribution are
+      refused with an explanation and a list of alternatives instead of
+      being force-converted. Administrator authentication goes through the
+      desktop's polkit prompt; DropInstall never sees or stores a
+      password.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.dropinstall.DropInstall.desktop</launchable>
+  <provides>
+    <binary>dropinstall</binary>
+  </provides>
+  <url type="homepage">https://github.com/dropinstall/dropinstall</url>
+  <url type="bugtracker">https://github.com/dropinstall/dropinstall/issues</url>
+  <categories>
+    <category>System</category>
+  </categories>
+  <keywords>
+    <keyword>package</keyword>
+    <keyword>installer</keyword>
+    <keyword>deb</keyword>
+    <keyword>rpm</keyword>
+    <keyword>appimage</keyword>
+    <keyword>pacman</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-21">
+      <description>
+        <p>First release: package inspection, compatibility verdicts,
+        native installs through APT, DNF, Zypper and pacman, user-local
+        AppImage integration, history and settings.</p>
+      </description>
+    </release>
+  </releases>
+</component>
