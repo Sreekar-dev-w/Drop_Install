@@ -125,6 +125,7 @@ pub struct UiCore {
     pub state: AppState,
     pub nav: adw::NavigationView,
     pub overlay: adw::ToastOverlay,
+    pub(super) material: Rc<ui::material::Material>,
     /// Worker threads push events here (Send + Clone).
     pub sender: EventSender,
     /// Package currently shown on the details page.
@@ -248,6 +249,7 @@ impl UiCore {
             },
             nav,
             overlay,
+            material: ui::material::Material::new(&window),
             sender,
             current: RefCell::new(None),
             cancel: RefCell::new(None),
@@ -1065,7 +1067,10 @@ impl UiCore {
     }
 
     fn apply_view_preferences(&self) {
-        self.nav.set_animate_transitions(self.motion_enabled());
+        let motion = self.motion_enabled();
+        self.nav.set_animate_transitions(motion);
+        self.material
+            .update(self.state.settings.borrow().glass_opacity, motion);
         if let Some(window) = self.window() {
             if self.state.settings.borrow().compact {
                 window.add_css_class("drop-compact");

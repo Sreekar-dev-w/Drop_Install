@@ -1,0 +1,74 @@
+/* Scoped to DropInstall's application window. Opacity belongs to surfaces,
+ * never to a parent widget (which would also dim text and focus outlines). */
+window.drop-liquid-glass.lg-clear {
+  background-color: alpha(@window_bg_color, 0.58);
+}
+window.drop-liquid-glass.lg-balanced {
+  background-color: alpha(@window_bg_color, 0.78);
+}
+window.drop-liquid-glass.lg-frosted {
+  background-color: alpha(@window_bg_color, 0.92);
+}
+window.drop-liquid-glass.lg-accessible {
+  background-color: @window_bg_color;
+}
+
+.drop-liquid-glass toolbarview,
+.drop-liquid-glass scrolledwindow,
+.drop-liquid-glass viewport,
+.drop-liquid-glass box.lg-layout,
+.drop-liquid-glass viewswitcherbar,
+.drop-liquid-glass viewswitcherbar actionbar,
+.drop-liquid-glass viewswitcherbar revealer > box {
+  background-color: transparent;
+  background-image: none;
+}
+
+/* Keep the actual header controls and their keyboard focus styles intact. */
+.drop-liquid-glass .lg-overlap-top headerbar,
+.drop-liquid-glass .lg-overlap-top headerbar:backdrop {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+}
+
+.drop-liquid-glass .lg-glass .dim-label:not(:disabled) {
+  opacity: 1;
+  color: @window_fg_color;
+}
+
+.drop-liquid-glass .lg-reading-panel {
+  padding: 12px;
+}
+.drop-liquid-glass .lg-semantic {
+  background-color: @window_bg_color;
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+/* A small opaque resting surface for text and widgets that are not coated
+ * by GlassContainer, such as a log or the read-only source viewer. */
+.drop-liquid-glass .lg-readable {
+  background-color: @window_bg_color;
+  color: @window_fg_color;
+  border-radius: 11px;
+  padding: 6px 10px;
+}
+.drop-liquid-glass .lg-readable .dim-label:not(:disabled),
+.drop-liquid-glass .lg-readable.dim-label:not(:disabled) {
+  opacity: 1;
+}
+.lg-source textview, .lg-source textview text {
+  background-color: @view_bg_color;
+  color: @view_fg_color;
+  opacity: 1;
+}
+
+.drop-liquid-glass .lg-pill viewswitcher button {
+  border-radius: 16px;
+}
+.drop-liquid-glass .lg-glass windowtitle .title,
+.drop-liquid-glass .lg-glass .title:not(:disabled) {
+  opacity: 1;
+  color: @window_fg_color;
+}

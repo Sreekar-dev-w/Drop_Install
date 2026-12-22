@@ -40,6 +40,20 @@ fn find_stack(root: &gtk::Widget) -> Option<adw::ViewStack> {
     None
 }
 
+fn find_glass_control(root: &gtk::Widget) -> Option<adw::ComboRow> {
+    if root.widget_name() == "glass-translucency" {
+        return root.clone().downcast().ok();
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(row) = find_glass_control(&widget) {
+            return Some(row);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
 fn package() -> Inspection {
     let mut metadata = PackageMetadata::empty();
     metadata.name = Some("Example package".into());
@@ -115,6 +129,8 @@ fn compact_window_applies_preferences_and_renders_real_event_flow() {
     assert_eq!(window.default_size(), (460, 530));
     assert_eq!(window.size_request(), (380, 440));
     assert!(window.has_css_class("drop-compact"));
+    assert!(window.has_css_class("drop-liquid-glass"));
+    assert!(window.has_css_class("lg-balanced"));
     assert!(!core.nav.is_animate_transitions());
     let tabs = find_stack(core.nav.upcast_ref()).expect("main view stack");
     let mut titles = Vec::new();
@@ -129,11 +145,28 @@ fn compact_window_applies_preferences_and_renders_real_event_flow() {
     core.present();
     pump_until(|| window.is_mapped() && window.width() > 0 && window.height() > 0);
     snapshot(&core, "home-midnight");
+    if std::env::var_os("DROPINSTALL_TEST_SNAPSHOTS").is_some() {
+        tabs.set_visible_child_name("discover");
+        snapshot(&core, "discover-midnight");
+        tabs.set_visible_child_name("install");
+        core.state.settings.borrow_mut().theme = ThemeMode::Light;
+        core.save_settings();
+        snapshot(&core, "home-light");
+        core.state.settings.borrow_mut().theme = ThemeMode::Dark;
+        core.save_settings();
+    }
 
     core.state.settings.borrow_mut().compact = false;
     core.save_preferences();
     assert!(!window.has_css_class("drop-compact"));
     core.show_settings();
+    let page = core.nav.visible_page().unwrap();
+    let translucency = find_glass_control(page.upcast_ref()).expect("Glass Translucency control");
+    assert_eq!(translucency.selected(), 1);
+    translucency.set_selected(0);
+    assert!(window.has_css_class("lg-clear"));
+    assert!(!window.has_css_class("lg-balanced"));
+    pump_until(|| Settings::load(&paths).glass_opacity == 58);
     snapshot(&core, "settings-midnight");
     core.show_gallery();
     snapshot(&core, "gallery-midnight");
@@ -179,10 +212,14 @@ fn compact_window_applies_preferences_and_renders_real_event_flow() {
         snapshot(&core, if success { "success" } else { "failure" });
         core.goto_home();
     }
+    // Wayland compositors may constrain or round the allocation. Check
+    // the GTK size request persisted by DropInstall, not compositor pixels.
     window.set_default_size(495, 575);
-    pump_until(|| window.width() == 495 && window.height() == 575);
+    assert_eq!(window.default_size(), (495, 575));
     window.close();
     pump_until(|| Settings::load(&paths).window_size() == (495, 575));
     let restarted = UiCore::build_with_paths(&app, paths);
-    assert_eq!(restarted.window().unwrap().default_size(), (495, 575));
+    let restored_window = restarted.window().unwrap();
+    assert_eq!(restored_window.default_size(), (495, 575));
+    assert!(restored_window.has_css_class("lg-clear"));
 }

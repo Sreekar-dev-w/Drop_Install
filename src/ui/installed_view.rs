@@ -78,7 +78,7 @@ struct View {
     inventory: gtk::Box,
 }
 
-pub fn build(core: &Rc<UiCore>) -> gtk::Widget {
+pub fn build(core: &Rc<UiCore>, toolbar: &adw::ToolbarView) -> gtk::Widget {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let controls = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
@@ -94,7 +94,7 @@ pub fn build(core: &Rc<UiCore>) -> gtk::Widget {
     let refresh = gtk::Button::with_label("Refresh");
     refresh.set_valign(gtk::Align::Center);
     controls.append(&refresh);
-    root.append(&clamp(&controls));
+    controls.add_css_class("lg-reading-panel");
 
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -105,7 +105,10 @@ pub fn build(core: &Rc<UiCore>) -> gtk::Widget {
         .margin_end(16)
         .valign(gtk::Align::Start)
         .build();
+    super::material::reserve_bar_space(toolbar, &content, Some(12), Some(14));
+    content.append(&core.material.surface(&controls));
     let activity = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    activity.add_css_class("lg-readable");
     let spinner = gtk::Spinner::new();
     let progress = text("", "dim-label");
     activity.append(&spinner);
@@ -114,6 +117,7 @@ pub fn build(core: &Rc<UiCore>) -> gtk::Widget {
     content.append(&activity);
 
     let result = text("", "error");
+    result.add_css_class("lg-readable");
     result.set_selectable(true);
     result.set_visible(false);
     content.append(&result);
@@ -248,7 +252,12 @@ impl View {
                     group.add(&label);
                 }
             }
-            self.inventory.append(&group);
+            if let Some(core) = self.core.upgrade() {
+                group.add_css_class("lg-reading-panel");
+                self.inventory.append(&core.material.surface(&group));
+            } else {
+                self.inventory.append(&group);
+            }
         }
     }
 

@@ -169,6 +169,7 @@ fn refresh(manager: &adw::StyleManager) {
         manager.is_high_contrast(),
         gtk::check_version(4, 16, 0).is_none(),
     ));
+    super::material::refresh_theme();
 }
 
 /// A compact palette for one mode: window, view, header, card and accent.

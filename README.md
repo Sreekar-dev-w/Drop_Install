@@ -12,7 +12,7 @@ DropInstall is an on-demand Linux package inspector and application manager buil
 | **Installed Apps** | Review managed AppImages, user-installed Flatpaks, and explicitly installed pacman packages. Roll back or uninstall a managed AppImage, or update or uninstall an unambiguous user Flatpak. Native inventory is read-only. |
 | **Discover** | Search Flathub and public GitHub repositories, plus AUR on Arch-family systems. Open GitHub release assets or Flathub references in the ordinary inspection flow. An incompatible package can prefill the search. AUR metadata and editable shell recipes are never used as executable instructions. |
 
-The compact GUI retains its local theme gallery, reduced-motion controls, history, and Cairo installation feedback. The orb uses actual status events and does not invent percentage progress.
+The compact GUI retains its local theme gallery, reduced-motion controls, history, and Cairo installation feedback. **Liquid Glass** adds native glass cards and floating controls. Set **Glass Translucency** in Appearance to Crystal Clear, Balanced, or Frosted. The controls blur DropInstall’s own content, not the desktop; wallpaper blur still depends on compositor policy. High Contrast and supported desktop reduced-transparency hints switch to opaque surfaces, and Reduced Motion turns off pointer sheen. The orb uses actual status events and does not invent percentage progress.
 
 ## Package support
 

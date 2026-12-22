@@ -136,6 +136,27 @@ state and workers never touch GTK.
   runtime only for a query, preview, or download. GTK callbacks never
   wait for those operations.
 
+### Liquid Glass
+
+`ui::glass::GlassContainer` is a GTK widget with `GtkBinLayout`. It uses GSK
+rounded clips, a bounded blur of a mapped content branch's cached render node,
+and gradient nodes for tint, bevel and pointer sheen. Cairo supplies the
+thin prismatic arcs. Child controls are drawn after the material, without
+being blurred or made translucent. Sampling rejects ancestors and widgets
+outside the window. Floating bars extend over scroll content, which has
+inset padding so first and last controls can scroll clear of the bars.
+
+`ui::material` installs the scoped stylesheet at GTK application priority
+and updates each live surface from the current palette, including theme
+previews. The persisted window-opacity presets are 58%, 78%, and 92%; the
+readable tint on controls has a higher minimum. Pointer motion queues
+redraws via `EventControllerMotion`, not a timer. Reduced Motion disables
+sheen movement. Libadwaita High Contrast and a desktop transparency hint
+(when the desktop exposes one in its settings schema) disable translucency
+and backdrop sampling. An alpha window does not request desktop blur: the
+in-app effect works independently of the Wayland compositor's wallpaper
+blur policy.
+
 ### Second-instance handling
 
 The application is built with `ApplicationFlags::HANDLES_COMMAND_LINE`.

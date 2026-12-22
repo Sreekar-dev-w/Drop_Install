@@ -20,7 +20,10 @@ pub(super) fn build_reviewed(
     inspection: &Rc<Inspection>,
     problem: Option<&str>,
 ) -> adw::NavigationPage {
-    let toolbar = adw::ToolbarView::new();
+    let toolbar = adw::ToolbarView::builder()
+        .extend_content_to_bottom_edge(true)
+        .bottom_bar_style(adw::ToolbarStyle::Flat)
+        .build();
 
     let header = core.page_header("Package details", "");
     toolbar.add_top_bar(&header);
@@ -34,13 +37,20 @@ pub(super) fn build_reviewed(
         .margin_end(16)
         .build();
 
-    content.append(&summary_header(inspection));
-    content.append(&verdict(inspection));
+    super::material::reserve_bar_space(&toolbar, &content, None, Some(16));
+    let summary = summary_header(inspection);
+    summary.add_css_class("lg-content");
+    content.append(&core.material.surface(&summary));
+    let verdict = verdict(inspection);
+    verdict.add_css_class("lg-semantic");
+    content.append(&verdict);
     if inspection.compatibility.compatible
         && let Some(assessment) = core.version_match.borrow().as_ref()
     {
         let badge = wrapped_label(assessment.relation.badge());
         badge.add_css_class("heading");
+        badge.add_css_class("lg-semantic");
+        badge.set_halign(gtk::Align::Start);
         badge.add_css_class(match assessment.relation {
             VersionRelation::Downgrade | VersionRelation::Unknown => "warning",
             VersionRelation::Upgrade => "success",
@@ -49,14 +59,14 @@ pub(super) fn build_reviewed(
         content.append(&badge);
         if let Some(installed) = &assessment.installed_version {
             let incoming = inspection.metadata.version.as_deref().unwrap_or("unknown");
-            content.append(&wrapped_label(&format!(
+            content.append(&readable_label(&format!(
                 "Installed: {installed} → Incoming: {incoming}"
             )));
         }
         if let Some(problem) = problem {
-            content.append(&wrapped_label(problem));
+            content.append(&readable_label(problem));
         } else if assessment.relation == VersionRelation::Unknown {
-            content.append(&wrapped_label("Could not confirm the installed version or identity. No replacement will be attempted."));
+            content.append(&readable_label("Could not confirm the installed version or identity. No replacement will be attempted."));
         }
     }
     if !inspection.compatibility.compatible
@@ -67,7 +77,9 @@ pub(super) fn build_reviewed(
             "Search Flathub, AUR where available, and GitHub on demand",
         ));
         search.add_css_class("drop-secondary");
-        search.set_halign(gtk::Align::Start);
+        let search_glass = core.material.surface(&search);
+        search_glass.add_css_class("lg-pill");
+        search_glass.set_halign(gtk::Align::Start);
         let core = Rc::downgrade(core);
         let name = name.clone();
         search.connect_clicked(move |_| {
@@ -75,31 +87,35 @@ pub(super) fn build_reviewed(
                 core.show_discover(&name);
             }
         });
-        content.append(&search);
+        content.append(&search_glass);
     }
 
     // Keep warnings visible and let even unbroken strings wrap.
     if !inspection.warnings.is_empty() {
-        let warnings = wrapped_label(&inspection.warnings.join("\n"));
+        let warnings = readable_label(&inspection.warnings.join("\n"));
         warnings.add_css_class("dropinstall-details-warning");
         content.append(&warnings);
     }
 
     let fields = metadata_rows(inspection);
-    content.append(&metadata_group(
+    let details = metadata_group(
         "Details",
         fields.iter().map(|(key, value)| (*key, value.as_str())),
-    ));
+    );
+    details.add_css_class("lg-reading-panel");
+    content.append(&core.material.surface(&details));
 
     if !inspection.metadata.extra.is_empty() {
-        content.append(&metadata_group(
+        let extra = metadata_group(
             "Package fields",
             inspection
                 .metadata
                 .extra
                 .iter()
                 .map(|(key, value)| (key.as_str(), value.as_str())),
-        ));
+        );
+        extra.add_css_class("lg-reading-panel");
+        content.append(&core.material.surface(&extra));
     }
 
     let clamp = adw::Clamp::builder()
@@ -115,7 +131,13 @@ pub(super) fn build_reviewed(
     toolbar.set_content(Some(&scrolled));
 
     // --- action bar --------------------------------------------------------
-    toolbar.add_bottom_bar(&action_bar(core, inspection));
+    let actions = core.material.surface(&action_bar(core, inspection));
+    actions.add_css_class("lg-pill");
+    actions.set_margin_start(12);
+    actions.set_margin_end(12);
+    actions.set_margin_bottom(8);
+    actions.set_backdrop(&scrolled);
+    toolbar.add_bottom_bar(&actions);
 
     adw::NavigationPage::builder()
         .tag("details")
@@ -165,6 +187,12 @@ fn summary_header(inspection: &Inspection) -> gtk::Box {
 
     row.append(&texts);
     row
+}
+
+fn readable_label(text: &str) -> gtk::Label {
+    let label = wrapped_label(text);
+    label.add_css_class("lg-readable");
+    label
 }
 
 fn wrapped_label(text: &str) -> gtk::Label {

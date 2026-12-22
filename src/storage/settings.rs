@@ -60,6 +60,27 @@ where
     Ok(ThemeMode::deserialize(deserializer).unwrap_or_default())
 }
 
+/// Only these opacity presets are presented by the GUI.
+pub const GLASS_OPACITIES: [u8; 3] = [58, 78, 92];
+
+pub fn glass_preset(opacity: i64) -> u8 {
+    let opacity = opacity.clamp(58, 92) as u8;
+    GLASS_OPACITIES
+        .into_iter()
+        .min_by_key(|preset| preset.abs_diff(opacity))
+        .unwrap_or(78)
+}
+
+fn deserialize_glass_opacity<'de, D: serde::Deserializer<'de>>(input: D) -> Result<u8, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    let raw = value.as_i64().or_else(|| {
+        value
+            .as_u64()
+            .map(|value| i64::try_from(value).unwrap_or(i64::MAX))
+    });
+    Ok(glass_preset(raw.unwrap_or(78)))
+}
+
 /// All persisted preferences.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -71,6 +92,9 @@ pub struct Settings {
     pub animations: bool,
     pub reduced_motion: bool,
     pub compact: bool,
+    /// Liquid Glass window opacity in percent (58, 78, or 92).
+    #[serde(deserialize_with = "deserialize_glass_opacity")]
+    pub glass_opacity: u8,
     pub remember_dimensions: bool,
     pub window_width: i32,
     pub window_height: i32,
@@ -129,6 +153,7 @@ impl Default for Settings {
             animations: true,
             reduced_motion: false,
             compact: true,
+            glass_opacity: 78,
             remember_dimensions: true,
             window_width: DEFAULT_WIDTH,
             window_height: DEFAULT_HEIGHT,
@@ -238,6 +263,7 @@ impl Settings {
     /// Clamp values that could cause harm if edited by hand.
     fn sanitised(mut self) -> Self {
         self.schema_version = CURRENT_SCHEMA;
+        self.glass_opacity = glass_preset(i64::from(self.glass_opacity));
         if self
             .appimage_directory
             .as_ref()
@@ -318,6 +344,31 @@ mod tests {
         settings.reduced_motion = false;
         settings.animations = false;
         assert!(!settings.motion_enabled(true));
+    }
+
+    #[test]
+    fn glass_opacity_clamps_and_round_trips_without_resetting_other_settings() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        assert_eq!(Settings::read(&path).glass_opacity, 78);
+        for (literal, expected) in [
+            ("-15", 58),
+            ("77", 78),
+            ("1234", 92),
+            ("18446744073709551615", 92),
+            ("\"invalid\"", 78),
+        ] {
+            fs::write(
+                &path,
+                format!(r#"{{"glass_opacity":{literal},"keep_history":false}}"#),
+            )
+            .unwrap();
+            let settings = Settings::read(&path);
+            assert_eq!(settings.glass_opacity, expected);
+            assert!(!settings.keep_history);
+            settings.write(&path).unwrap();
+            assert_eq!(Settings::read(&path), settings);
+        }
     }
 
     #[test]

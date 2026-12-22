@@ -38,15 +38,20 @@ fn populate(toolbar: &adw::ToolbarView, core: &Rc<UiCore>) {
         .margin_bottom(8)
         .build();
 
-    page.add(&appearance_group(core));
-    page.add(&accessibility_group(core));
-    page.add(&window_group(core));
-    page.add(&behaviour_group(core));
-    page.add(&notifications_group(core));
-    page.add(&appimage_group(core));
-    page.add(&file_handling_group(core));
-    page.add(&data_group(core, toolbar));
-    page.add(&about_group(core));
+    for group in [
+        appearance_group(core),
+        accessibility_group(core),
+        window_group(core),
+        behaviour_group(core),
+        notifications_group(core),
+        appimage_group(core),
+        file_handling_group(core),
+        data_group(core, toolbar),
+        about_group(core),
+    ] {
+        group.add_css_class("lg-readable");
+        page.add(&group);
+    }
 
     toolbar.set_content(Some(&page));
 }
@@ -122,6 +127,36 @@ fn appearance_group(core: &Rc<UiCore>) -> adw::PreferencesGroup {
         }
     });
     group.add(&row);
+
+    let opacity =
+        crate::storage::settings::glass_preset(core.state.settings.borrow().glass_opacity.into());
+    let glass = adw::ComboRow::builder()
+        .title("Glass Translucency")
+        .subtitle("Accessibility settings take precedence.")
+        .model(&gtk::StringList::new(&[
+            "Crystal Clear",
+            "Balanced",
+            "Frosted",
+        ]))
+        .selected(
+            crate::storage::settings::GLASS_OPACITIES
+                .iter()
+                .position(|preset| *preset == opacity)
+                .unwrap_or(1) as u32,
+        )
+        .build();
+    glass.set_widget_name("glass-translucency");
+    let weak = Rc::downgrade(core);
+    glass.connect_selected_notify(move |row| {
+        if let (Some(core), Some(&opacity)) = (
+            weak.upgrade(),
+            crate::storage::settings::GLASS_OPACITIES.get(row.selected() as usize),
+        ) {
+            core.state.settings.borrow_mut().glass_opacity = opacity;
+            core.save_preferences();
+        }
+    });
+    group.add(&glass);
 
     let (gallery, button) = action_row(
         "Theme gallery",

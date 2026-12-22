@@ -39,7 +39,7 @@ struct ViewState {
     pending: RefCell<Option<oneshot::Sender<()>>>,
 }
 
-pub fn build(core: &Rc<UiCore>) -> DiscoverView {
+pub fn build(core: &Rc<UiCore>, toolbar: &adw::ToolbarView) -> DiscoverView {
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(16)
@@ -66,18 +66,22 @@ pub fn build(core: &Rc<UiCore>) -> DiscoverView {
     let load = gtk::Button::with_label("Load releases");
     load.set_sensitive(false);
 
-    content.append(&search_controls(
+    let apps_search = search_controls(
         "Flathub and AUR",
         "Search Flathub and the Arch User Repository by application name.",
         &query,
         &search,
-    ));
-    content.append(&search_controls(
+    );
+    let github_search = search_controls(
         "GitHub",
         "Paste a public GitHub repository URL to find Linux packages. Loading releases does not download the packages.",
         &repository,
         &load,
-    ));
+    );
+    for controls in [&apps_search, &github_search] {
+        controls.add_css_class("lg-reading-panel");
+        content.append(&core.material.surface(controls));
+    }
 
     let status_line = gtk::Box::builder()
         .spacing(8)
@@ -117,10 +121,32 @@ pub fn build(core: &Rc<UiCore>) -> DiscoverView {
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
         .build();
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    root.append(&scrolled);
-    root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    root.append(&status_line);
+    let root = adw::ToolbarView::builder()
+        .extend_content_to_bottom_edge(true)
+        .bottom_bar_style(adw::ToolbarStyle::Flat)
+        .content(&scrolled)
+        .build();
+    let footer = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    footer.add_css_class("lg-layout");
+    let status_glass = core.material.surface(&status_line);
+    status_glass.add_css_class("lg-pill");
+    status_glass.set_margin_start(16);
+    status_glass.set_margin_end(16);
+    status_glass.set_backdrop(&scrolled);
+    footer.append(&status_glass);
+    let outer_bar_reservation = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    toolbar
+        .bind_property(
+            "bottom-bar-height",
+            &outer_bar_reservation,
+            "height-request",
+        )
+        .sync_create()
+        .build();
+    footer.append(&outer_bar_reservation);
+    root.add_bottom_bar(&footer);
+    super::material::reserve_bar_space(toolbar, &content, Some(12), None);
+    super::material::reserve_bar_space(&root, &content, None, Some(12));
     let state = Rc::new(ViewState {
         core: Rc::downgrade(core),
         query,
@@ -626,7 +652,9 @@ fn new_client() -> Result<DiscoveryClient, String> {
 
 fn result_section(container: &gtk::Box, title: &str) -> gtk::Box {
     let section = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    section.append(&heading(title));
+    let title = heading(title);
+    title.add_css_class("lg-readable");
+    section.append(&title);
     container.append(&section);
     section
 }
@@ -678,6 +706,7 @@ fn source_link(label: &str, item: &str, url: &str) -> gtk::LinkButton {
 
 fn show_pkgbuild(parent: &adw::ApplicationWindow, title: &str, text: &str) {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    body.add_css_class("lg-source");
     let disclaimer = text_label(
         "Read-only view of an untrusted community script. It may differ from the version in the search result. DropInstall does not run or install it.",
     );

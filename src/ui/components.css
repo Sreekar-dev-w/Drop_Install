@@ -33,11 +33,16 @@ button.drop-warning:not(:disabled) {
 .dropinstall-drop-zone,
 .dropinstall-details-summary,
 .dropinstall-system-summary {
-  background-color: @card_bg_color;
   color: @card_fg_color;
+  padding: 20px;
+}
+
+.dropinstall-drop-zone:not(.lg-content),
+.dropinstall-details-summary:not(.lg-content),
+.dropinstall-system-summary:not(.lg-content) {
+  background-color: @card_bg_color;
   border: 1px solid alpha(currentColor, 0.15);
   border-radius: 18px;
-  padding: 20px;
 }
 
 .dropinstall-drop-zone {
@@ -47,6 +52,11 @@ button.drop-warning:not(:disabled) {
 .dropinstall-drop-zone:drop(active) {
   border-color: @accent_color;
   background-color: mix(@card_bg_color, @accent_bg_color, 0.14);
+}
+
+.dropinstall-drop-zone.lg-content:drop(active) {
+  background-color: alpha(@accent_bg_color, 0.10);
+  border-radius: 18px;
 }
 
 .dropinstall-drop-icon {

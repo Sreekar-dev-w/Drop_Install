@@ -12,7 +12,13 @@ use crate::ui::core::UiCore;
 
 /// Build the home page (tag `home`).
 pub fn build(core: &Rc<UiCore>) -> adw::NavigationPage {
-    let toolbar = adw::ToolbarView::new();
+    let toolbar = adw::ToolbarView::builder()
+        .extend_content_to_top_edge(true)
+        .extend_content_to_bottom_edge(true)
+        .top_bar_style(adw::ToolbarStyle::Flat)
+        .bottom_bar_style(adw::ToolbarStyle::Flat)
+        .css_classes(["lg-overlap-top"])
+        .build();
 
     let header = core.page_header(APP_NAME, "");
     header.set_centering_policy(adw::CenteringPolicy::Loose);
@@ -23,13 +29,25 @@ pub fn build(core: &Rc<UiCore>) -> adw::NavigationPage {
         .title(APP_NAME)
         .stack(&tabs)
         .build();
-    header.set_title_widget(Some(&switcher));
-    let bottom = adw::ViewSwitcherBar::builder().stack(&tabs).build();
+    let title_glass = core.material.surface(&switcher);
+    title_glass.add_css_class("lg-pill");
+    title_glass.set_backdrop(&tabs);
+    header.set_title_widget(Some(&title_glass));
+    let bottom = adw::ViewSwitcherBar::builder()
+        .stack(&tabs)
+        .reveal(true)
+        .build();
+    let bottom_glass = core.material.surface(&bottom);
+    bottom_glass.add_css_class("lg-pill");
+    bottom_glass.set_margin_start(12);
+    bottom_glass.set_margin_end(12);
+    bottom_glass.set_margin_bottom(8);
+    bottom_glass.set_backdrop(&tabs);
     switcher
-        .bind_property("title-visible", &bottom, "reveal")
+        .bind_property("title-visible", &bottom_glass, "visible")
         .sync_create()
         .build();
-    toolbar.add_bottom_bar(&bottom);
+    toolbar.add_bottom_bar(&bottom_glass);
 
     // pack_end places the first button closest to the window controls.
     let settings_button = header_action("open-menu-symbolic", "Settings");
@@ -53,11 +71,15 @@ pub fn build(core: &Rc<UiCore>) -> adw::NavigationPage {
         .valign(gtk::Align::Start)
         .build();
 
+    super::material::reserve_bar_space(&toolbar, &content, Some(14), Some(14));
     let branding = brand();
+    branding.add_css_class("lg-readable");
     branding.set_halign(gtk::Align::Center);
     content.append(&branding);
     content.append(&drop_zone(core));
-    content.append(&system_summary(core));
+    let summary = system_summary(core);
+    summary.add_css_class("lg-content");
+    content.append(&core.material.surface(&summary));
     let (recent, rows) = recent_group(core);
     if rows.is_empty() {
         recent.set_visible(false);
@@ -73,7 +95,14 @@ pub fn build(core: &Rc<UiCore>) -> adw::NavigationPage {
             .map(|row| row.clone().upcast::<gtk::Widget>())
             .collect(),
     });
-    content.append(&recent);
+    // Hide the coating with its group so an empty history has no blank panel.
+    recent.add_css_class("lg-reading-panel");
+    let recent_glass = core.material.surface(&recent);
+    recent
+        .bind_property("visible", &recent_glass, "visible")
+        .sync_create()
+        .build();
+    content.append(&recent_glass);
 
     let clamp = adw::Clamp::builder()
         .maximum_size(576)
@@ -92,12 +121,12 @@ pub fn build(core: &Rc<UiCore>) -> adw::NavigationPage {
         "folder-download-symbolic",
     );
     tabs.add_titled_with_icon(
-        &super::installed_view::build(core),
+        &super::installed_view::build(core, &toolbar),
         Some("installed"),
         "Installed Apps",
         "view-list-symbolic",
     );
-    let discover = super::discover_view::build(core);
+    let discover = super::discover_view::build(core, &toolbar);
     tabs.add_titled_with_icon(
         &discover.widget,
         Some("discover"),
@@ -194,10 +223,16 @@ fn drop_zone(core: &Rc<UiCore>) -> gtk::Widget {
     button.add_css_class("pill");
     button.add_css_class("dropinstall-browse-button");
     button.set_halign(gtk::Align::Center);
-    button.set_margin_top(4);
+    button.set_margin_top(2);
+    button.set_margin_bottom(2);
+    button.set_margin_start(2);
+    button.set_margin_end(2);
     let core_for_dialog = core.clone();
     button.connect_clicked(move |_| open_chooser(&core_for_dialog));
-    zone.append(&button);
+    let browse_glass = core.material.surface(&button);
+    browse_glass.add_css_class("lg-pill");
+    browse_glass.set_halign(gtk::Align::Center);
+    zone.append(&browse_glass);
 
     // Drag-and-drop: accept a single package file.
     let core_for_drop = core.clone();
@@ -227,7 +262,8 @@ fn drop_zone(core: &Rc<UiCore>) -> gtk::Widget {
     });
     zone.add_controller(drop);
 
-    zone.upcast::<gtk::Widget>()
+    zone.add_css_class("lg-content");
+    core.material.surface(&zone).upcast()
 }
 
 fn system_summary(core: &UiCore) -> gtk::Box {

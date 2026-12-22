@@ -11,7 +11,10 @@ use crate::ui::orb::{InstallOrb, Phase};
 
 /// Push the live installation page (tag `install`).
 pub fn push(core: &Rc<UiCore>, inspection: &Inspection) {
-    let toolbar = adw::ToolbarView::new();
+    let toolbar = adw::ToolbarView::builder()
+        .extend_content_to_bottom_edge(true)
+        .bottom_bar_style(adw::ToolbarStyle::Flat)
+        .build();
 
     let header = adw::HeaderBar::new();
     // No back button: leaving mid-operation would be misleading. The
@@ -67,7 +70,8 @@ pub fn push(core: &Rc<UiCore>, inspection: &Inspection) {
         .selectable(true)
         .build();
     head.append(&status);
-    content.append(&head);
+    head.add_css_class("lg-reading-panel");
+    content.append(&core.material.surface(&head));
 
     let log_view = gtk::TextView::builder()
         .editable(false)
@@ -113,7 +117,18 @@ pub fn push(core: &Rc<UiCore>, inspection: &Inspection) {
         }
     });
     bar.append(&cancel);
-    toolbar.add_bottom_bar(&bar);
+    let actions = core.material.surface(&bar);
+    actions.add_css_class("lg-pill");
+    actions.set_margin_start(12);
+    actions.set_margin_end(12);
+    actions.set_margin_bottom(8);
+    actions.set_backdrop(&scrolled);
+    toolbar.add_bottom_bar(&actions);
+    toolbar
+        .bind_property("bottom-bar-height", &log_view, "bottom-margin")
+        .transform_to(|_, height: i32| Some(height.saturating_add(12)))
+        .sync_create()
+        .build();
 
     // Hand the live widgets to the core so events can drive them.
     *core.log.borrow_mut() = Some(buffer);
@@ -229,10 +244,16 @@ pub fn result_page(core: &Rc<UiCore>, outcome: &InstallOutcome) -> adw::Navigati
         .build();
     wrapper.append(&status);
     wrapper.append(&buttons);
+    wrapper.add_css_class("lg-reading-panel");
+    let result = core.material.surface(&wrapper);
+    result.set_halign(gtk::Align::Center);
+    result.set_valign(gtk::Align::Center);
+    result.set_margin_start(12);
+    result.set_margin_end(12);
 
     adw::NavigationPage::builder()
         .tag("result")
         .title(title)
-        .child(&wrapper)
+        .child(&result)
         .build()
 }
